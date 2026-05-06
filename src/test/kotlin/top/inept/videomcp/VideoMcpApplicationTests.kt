@@ -1,13 +1,176 @@
 package top.inept.videomcp
 
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.module.kotlin.readValue
+import top.inept.videomcp.clients.bilibili.response.VideoViewResponse
+import top.inept.videomcp.common.BilibiliResponse
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 @SpringBootTest
 class VideoMcpApplicationTests {
+
+	@Autowired
+	lateinit var objectMapper: ObjectMapper
 
 	@Test
 	fun contextLoads() {
 	}
 
+	@Test
+	fun parsesBilibiliVideoViewResponse() {
+		val response = objectMapper.readValue<BilibiliResponse<VideoViewResponse>>(
+			"""
+			{
+			  "code": 0,
+			  "message": "OK",
+			  "ttl": 1,
+			  "data": {
+			    "bvid": "BV1ex411J7GE",
+			    "aid": 13502509,
+			    "videos": 32,
+			    "tid": 47,
+			    "tid_v2": 2037,
+			    "tname": "",
+			    "tname_v2": "",
+			    "copyright": 2,
+			    "pic": "http://i0.hdslb.com/bfs/archive/9b012055ff0928e863eb9f2da9c472387c39d9c7.jpg",
+			    "title": "Alan Becker 火柴人系列动画",
+			    "pubdate": 1503026710,
+			    "ctime": 1503026710,
+			    "desc": "sample desc",
+			    "desc_v2": [
+			      {
+			        "raw_text": "sample desc",
+			        "type": 1,
+			        "biz_id": 0
+			      }
+			    ],
+			    "state": 0,
+			    "duration": 14341,
+			    "rights": {
+			      "download": 1,
+			      "no_reprint": 0,
+			      "ugc_pay": 0,
+			      "is_cooperation": 0,
+			      "is_360": 0
+			    },
+			    "owner": {
+			      "mid": 14598618,
+			      "name": "耐久56的木镐",
+			      "face": "https://i0.hdslb.com/bfs/face/2891031d672366eb4615aece749271a29eee0d74.jpg"
+			    },
+			    "stat": {
+			      "aid": 13502509,
+			      "view": 1821612,
+			      "favorite": 52283,
+			      "coin": 14850,
+			      "now_rank": 0,
+			      "his_rank": 0,
+			      "like": 33821,
+			      "vt": 0
+			    },
+			    "argue_info": {
+			      "argue_msg": "",
+			      "argue_type": 0,
+			      "argue_link": ""
+			    },
+			    "cid": 66445301,
+			    "dimension": {
+			      "width": 1920,
+			      "height": 1080,
+			      "rotate": 0
+			    },
+			    "teenage_mode": 0,
+			    "is_chargeable_season": false,
+			    "is_story": false,
+			    "is_upower_exclusive": false,
+			    "is_upower_play": false,
+			    "is_upower_preview": false,
+			    "enable_vt": 0,
+			    "vt_display": "",
+			    "is_upower_exclusive_with_qa": false,
+			    "no_cache": false,
+			    "pages": [
+			      {
+			        "cid": 66445301,
+			        "page": 1,
+			        "from": "vupload",
+			        "part": "00. 宣传短片",
+			        "duration": 33,
+			        "vid": "",
+			        "weblink": "",
+			        "dimension": {
+			          "width": 1920,
+			          "height": 1080,
+			          "rotate": 0
+			        },
+			        "ctime": 0
+			      }
+			    ],
+			    "subtitle": {
+			      "allow_submit": false,
+			      "list": []
+			    },
+			    "is_season_display": false,
+			    "user_garb": {
+			      "url_image_ani_cut": ""
+			    },
+			    "honor_reply": {},
+			    "like_icon": "",
+			    "need_jump_bv": false,
+			    "disable_show_up_info": false,
+			    "is_story_play": 0,
+			    "is_view_self": false
+			  }
+			}
+			""".trimIndent()
+		)
+
+		val data = assertNotNull(response.data)
+
+		assertEquals("BV1ex411J7GE", data.bvid)
+		assertEquals(2037, data.tidV2)
+		assertEquals("sample desc", data.descV2?.first()?.rawText)
+		assertEquals("耐久56的木镐", data.owner?.name)
+		assertEquals(52283, data.stat?.favorite)
+		assertEquals("00. 宣传短片", data.pages?.first()?.part)
+		assertEquals(false, data.subtitle?.allowSubmit)
+		assertEquals("", data.userGarb?.urlImageAniCut)
+		assertTrue(data.honorReply?.honor == null)
+	}
+
+	@Test
+	fun parsesBilibiliVideoViewPageWithoutDimension() {
+		val response = objectMapper.readValue<BilibiliResponse<VideoViewResponse>>(
+			"""
+			{
+			  "code": 0,
+			  "message": "OK",
+			  "data": {
+			    "bvid": "BV1xx411c7mD",
+			    "aid": 170001,
+			    "pages": [
+			      {
+			        "cid": 1,
+			        "page": 1,
+			        "from": "vupload",
+			        "part": "old video",
+			        "duration": 60
+			      }
+			    ]
+			  }
+			}
+			""".trimIndent()
+		)
+
+		val data = assertNotNull(response.data)
+
+		assertEquals("old video", data.pages?.first()?.part)
+		assertEquals(null, data.pages?.first()?.dimension)
+	}
 }
