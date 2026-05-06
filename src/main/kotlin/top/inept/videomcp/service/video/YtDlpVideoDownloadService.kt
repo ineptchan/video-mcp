@@ -6,6 +6,7 @@ import top.inept.videomcp.exception.process.ExternalCommandException
 import top.inept.videomcp.infrastructure.process.ExternalProcessRunner
 import top.inept.videomcp.service.video.model.VideoDownloadRequest
 import top.inept.videomcp.service.video.model.VideoDownloadResult
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -20,9 +21,10 @@ class YtDlpVideoDownloadService(
     fun download(request: VideoDownloadRequest): VideoDownloadResult {
         require(request.sourceUrl.isNotBlank()) { "sourceUrl must not be blank" }
 
+        val effectiveCookiesFile = request.cookiesFile ?: defaultCookiesFile(request.sourceUrl)
         val cacheKey = request.cacheKey?.takeIf { it.isNotBlank() }
             ?.let { cacheService.sanitizeFileName(it) }
-            ?: cacheService.cacheKeyForSource(request.sourceUrl)
+            ?: cacheService.cacheKeyForSource(cacheSource(request.sourceUrl, effectiveCookiesFile))
         val cacheDirectory = cacheService.cacheDirectory(cacheKey)
 
         if (!request.forceRefresh) {
@@ -42,7 +44,7 @@ class YtDlpVideoDownloadService(
         val command = buildCommand(
             sourceUrl = request.sourceUrl,
             cacheDirectory = cacheDirectory,
-            cookiesFile = request.cookiesFile
+            cookiesFile = effectiveCookiesFile
         )
         val result = processRunner.run(
             command = command,
@@ -53,7 +55,7 @@ class YtDlpVideoDownloadService(
         if (!result.success) {
             throw ExternalCommandException(
                 result = result,
-                message = "yt-dlp failed with exitCode=${result.exitCode}. stderr=${result.stderr.take(2000)}"
+                message = ytDlpFailureMessage(request.sourceUrl, result.exitCode, result.stderr)
             )
         }
 
@@ -109,6 +111,39 @@ class YtDlpVideoDownloadService(
 
     private fun metadataFile(cacheDirectory: Path): Path {
         return cacheDirectory.resolve("video.info.json").toAbsolutePath().normalize()
+    }
+
+    private fun defaultCookiesFile(sourceUrl: String): Path? {
+        if (!isBilibiliUrl(sourceUrl)) {
+            return null
+        }
+        return properties.bilibili.cookiesFile
+            .trim()
+            .takeIf { it.isNotBlank() }
+            ?.let(Path::of)
+    }
+
+    private fun cacheSource(sourceUrl: String, cookiesFile: Path?): String {
+        if (cookiesFile == null) {
+            return sourceUrl
+        }
+        val normalized = cookiesFile.toAbsolutePath().normalize()
+        return "$sourceUrl#cookies=$normalized"
+    }
+
+    private fun ytDlpFailureMessage(sourceUrl: String, exitCode: Int, stderr: String): String {
+        val stderrPreview = stderr.take(2000)
+        val hint = if (isBilibiliUrl(sourceUrl) && stderr.contains("Unable to extract play info", ignoreCase = true)) {
+            " Bilibili play info extraction failed; update yt-dlp on the Linux host and configure video.processing.bilibili.cookies-file / BILIBILI_COOKIES_FILE when the video requires login, region access, or anti-bot validation."
+        } else {
+            ""
+        }
+        return "yt-dlp failed with exitCode=$exitCode.$hint stderr=$stderrPreview"
+    }
+
+    private fun isBilibiliUrl(sourceUrl: String): Boolean {
+        val host = runCatching { URI(sourceUrl).host?.lowercase() }.getOrNull()
+        return host == "bilibili.com" || host == "www.bilibili.com" || host?.endsWith(".bilibili.com") == true
     }
 
     private companion object {

@@ -59,6 +59,8 @@ video:
       yt-dlp: ${YT_DLP_EXECUTABLE:yt-dlp}
       ffmpeg: ${FFMPEG_EXECUTABLE:ffmpeg}
       ffprobe: ${FFPROBE_EXECUTABLE:ffprobe}
+    bilibili:
+      cookies-file: ${BILIBILI_COOKIES_FILE:}
   transcription:
     whisper:
       base-url: ${WHISPER_SERVER_BASE_URL:http://192.168.2.3:3002}
