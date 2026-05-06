@@ -127,6 +127,46 @@ class BilibiliVideoResource {
                     "This is not read-only on local disk because it writes cache and transcript files, but it is non-destructive.",
                     "yt-dlp, ffprobe, ffmpeg, and Whisper failures include stage-specific details."
                   ]
+                },
+                {
+                  "name": "bilibili_video_analyze_clip",
+                  "description": "Analyze a specific time range of a Bilibili video by passing a Bilibili URL, aid, or bvid through yt-dlp, ffmpeg, Whisper, keyframe extraction, and the OpenAI Responses API.",
+                  "requiredParams": ["startSec", "endSec"],
+                  "optionalParams": ["url", "aid", "bvid", "question", "analysisDepth", "focus", "maxFrames", "useCachedAnalysis", "language"],
+                  "validation": [
+                    "Either url, aid, or bvid must be provided.",
+                    "url must be a Bilibili video page URL whose path starts with /video/.",
+                    "bvid must look like BV1Sx421S7TV.",
+                    "aid must contain only digits.",
+                    "endSec must be greater than startSec.",
+                    "analysisDepth should be fast, balanced, or deep.",
+                    "focus is a comma-separated list such as summary,ocr,visual_details,actions.",
+                    "maxFrames should be in the 1..24 range."
+                  ],
+                  "pipeline": [
+                    "If url is provided, yt-dlp downloads it directly.",
+                    "If bvid is provided, the tool builds https://www.bilibili.com/video/{bvid}/.",
+                    "If aid is provided, the tool builds https://www.bilibili.com/video/av{aid}/.",
+                    "ffmpeg clips only the requested time range.",
+                    "Whisper transcribes the short clip when audio is available.",
+                    "ffmpeg extracts bounded keyframes for the clip.",
+                    "The official OpenAI Java SDK calls POST /v1/responses with transcript plus keyframes; chat/completions is not used."
+                  ],
+                  "returns": {
+                    "videoId": "Stable cache id for the Bilibili source URL.",
+                    "clip": "Analyzed start, end, and duration in seconds.",
+                    "answer": "Direct answer when question is provided; otherwise a concise clip-level conclusion.",
+                    "summary": "Clip summary.",
+                    "timeline": "Structured timestamped transcript/OCR/visual/events entries.",
+                    "evidence": "Timestamped evidence with transcript, OCR, frame, or visual_reasoning kind.",
+                    "resources": "video:// resource URIs for clip, transcripts, keyframes, and keyframe index.",
+                    "warnings": "Non-fatal limitations.",
+                    "modelInfo": "Responses API model, endpoint, frame count, and ASR adapter information."
+                  },
+                  "notes": [
+                    "This is not read-only on local disk because it writes cache, clip, transcript, and frame files, but it is non-destructive.",
+                    "The Bilibili wrapper reuses the same analysis implementation as video_analyze_clip after canonicalizing the source URL."
+                  ]
                 }
               ]
             }

@@ -73,8 +73,8 @@ class VideoCacheService {
         require(path.startsWith(directory)) {
             "Resolved resource path escapes video cache directory: $path"
         }
-        require(path.name in allowedResourceFiles) {
-            "Unsupported video resource asset: ${path.name}. Allowed assets: ${allowedResourceFiles.joinToString(", ")}"
+        require(isAllowedResourceFile(path.name)) {
+            "Unsupported video resource asset: ${path.name}."
         }
         require(Files.isRegularFile(path)) {
             "Video resource does not exist: ${resourceUri(cacheKey, fileName)}"
@@ -87,16 +87,9 @@ class VideoCacheService {
         return Files.list(directory).use { stream ->
             stream
                 .filter { it.isRegularFile() }
-                .filter { it.name != "video.info.json" }
-                .filter { it.name.substringAfterLast('.', "").lowercase() in videoExtensions }
-                .map {
-                    CachedVideoFile(
-                        cacheKey = cacheKey,
-                        fileName = it.name,
-                        path = it.toAbsolutePath().normalize(),
-                        sizeBytes = it.fileSize()
-                    )
-                }
+                .filter { it.isDownloadedVideoCandidate() }
+                .map { it.toCachedVideoFile(cacheKey) }
+                .sorted(downloadedVideoComparator)
                 .findFirst()
                 .orElse(null)
         }
@@ -132,5 +125,37 @@ class VideoCacheService {
             "transcript.srt",
             "transcript.vtt",
         )
+        val downloadedVideoComparator: Comparator<CachedVideoFile> = compareBy<CachedVideoFile> {
+            if (it.fileName.substringBeforeLast('.', "") == "video") {
+                0
+            } else {
+                1
+            }
+        }.thenBy { it.fileName }
+
+        fun Path.isDownloadedVideoCandidate(): Boolean {
+            val extension = name.substringAfterLast('.', "").lowercase()
+            val stem = name.substringBeforeLast('.', "")
+            return extension in videoExtensions &&
+                stem != "video.info" &&
+                !stem.startsWith("clip-")
+        }
+
+        fun Path.toCachedVideoFile(cacheKey: String): CachedVideoFile {
+            return CachedVideoFile(
+                cacheKey = cacheKey,
+                fileName = name,
+                path = toAbsolutePath().normalize(),
+                sizeBytes = fileSize()
+            )
+        }
+
+        fun isAllowedResourceFile(fileName: String): Boolean {
+            return fileName in allowedResourceFiles ||
+                fileName.matches(Regex("""clip-[A-Za-z0-9._-]+-transcript\.(json|txt|srt|vtt)""")) ||
+                fileName.matches(Regex("""clip-[A-Za-z0-9._-]+\.mp4""")) ||
+                fileName.matches(Regex("""frame-[A-Za-z0-9._-]+\.jpg""")) ||
+                fileName.matches(Regex("""frames-[A-Za-z0-9._-]+\.json"""))
+        }
     }
 }

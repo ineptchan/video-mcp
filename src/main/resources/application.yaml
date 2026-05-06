@@ -18,13 +18,21 @@ spring:
     show-sql: ${JPA_SHOW_SQL:false}
 
   ai:
+    model:
+      chat: none
+      audio:
+        speech: none
+        transcription: none
+      embedding: none
+      image: none
+      moderation: none
     mcp:
       server:
         protocol: STREAMABLE
         name: video-mcp
         version: 0.1.0
         type: SYNC
-        instructions: "This MCP server exposes safe read-only development tools."
+        instructions: "This MCP server exposes non-destructive Bilibili and video processing tools that may write local cache files and call configured external services."
         streamable-http:
           mcp-endpoint: /mcp
         annotation-scanner:
@@ -55,3 +63,11 @@ video:
     whisper:
       base-url: ${WHISPER_SERVER_BASE_URL:http://192.168.2.3:3002}
       trust-localhost-certificates: ${WHISPER_SERVER_TRUST_LOCALHOST_CERTIFICATES:false}
+  analysis:
+    openai:
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
+      api-key: ${OPENAI_API_KEY:}
+      model: ${OPENAI_MODEL:}
+      max-output-tokens: ${OPENAI_MAX_OUTPUT_TOKENS:4096}
+      timeout-seconds: ${OPENAI_TIMEOUT_SECONDS:120}
+      max-retries: ${OPENAI_MAX_RETRIES:2}

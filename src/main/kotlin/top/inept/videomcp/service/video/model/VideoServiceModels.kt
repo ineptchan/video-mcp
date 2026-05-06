@@ -111,6 +111,8 @@ data class CreateClipResult(
 
 data class VideoTranscribeRequest(
     val source: String,
+    val cacheKey: String? = null,
+    val artifactPrefix: String? = null,
     val language: String = "auto",
     val diarization: Boolean = false,
     val format: String = "segments",
@@ -153,6 +155,80 @@ data class TranscriptAsset(
 data class VideoTranscribeModelInfo(
     val asr: String,
     val endpoint: String,
+)
+
+data class VideoAnalyzeClipRequest(
+    val source: String,
+    val startSec: Double,
+    val endSec: Double,
+    val question: String? = null,
+    val analysisDepth: String = "balanced",
+    val focus: List<String> = listOf("summary", "ocr", "visual_details", "actions"),
+    val maxFrames: Int = 8,
+    val useCachedAnalysis: Boolean = true,
+    val language: String = "auto",
+)
+
+data class VideoAnalyzeClipResult(
+    val videoId: String,
+    val clip: VideoClipRange,
+    val answer: String? = null,
+    val summary: String,
+    val timeline: List<VideoClipTimelineItem>,
+    val evidence: List<VideoClipEvidence>,
+    val resources: Map<String, String>,
+    val warnings: List<String> = emptyList(),
+    val modelInfo: VideoAnalyzeClipModelInfo,
+)
+
+data class VideoClipRange(
+    val startSec: Double,
+    val endSec: Double,
+    val durationSec: Double,
+)
+
+data class VideoClipTimelineItem(
+    val start: Double,
+    val end: Double,
+    val transcript: String? = null,
+    val ocr: List<String> = emptyList(),
+    val visual: String,
+    val events: List<String> = emptyList(),
+    val confidence: Double,
+    val assets: Map<String, String> = emptyMap(),
+)
+
+data class VideoClipEvidence(
+    val start: Double,
+    val end: Double,
+    val kind: String,
+    val text: String,
+    val asset: String? = null,
+)
+
+data class VideoAnalyzeClipModelInfo(
+    val api: String,
+    val model: String,
+    val frameCount: Int,
+    val asr: String? = null,
+    val endpoint: String,
+)
+
+data class PreparedVideoClipMaterial(
+    val videoId: String,
+    val videoFile: Path,
+    val clip: VideoClipRange,
+    val sourceDurationSeconds: Double?,
+    val transcript: VideoTranscribeResult?,
+    val frames: List<VideoClipFrame>,
+    val resources: Map<String, String>,
+    val warnings: List<String> = emptyList(),
+)
+
+data class VideoClipFrame(
+    val time: Double,
+    val uri: String,
+    val path: Path,
 )
 
 internal fun Path.asCacheKeyFallback(): String = fileName?.name ?: "video"

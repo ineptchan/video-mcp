@@ -269,9 +269,115 @@ get_video_asset
         "type": "string",
         "enum": ["fast", "balanced", "deep"],
         "default": "balanced"
+      },
+      "focus": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": ["summary", "ui", "code", "slides", "ocr", "visual_details", "actions", "errors"]
+        },
+        "default": ["summary", "ocr", "visual_details", "actions"]
+      },
+      "maxFrames": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 24,
+        "default": 8,
+        "description": "Maximum keyframes to send to the vision model for this clip."
+      },
+      "useCachedAnalysis": {
+        "type": "boolean",
+        "default": true,
+        "description": "Reserved for future cache reuse. Current implementation still prepares clip material for each call."
       }
     },
     "required": ["source", "startSec", "endSec"],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "videoId": { "type": "string" },
+      "clip": {
+        "type": "object",
+        "properties": {
+          "startSec": { "type": "number" },
+          "endSec": { "type": "number" },
+          "durationSec": { "type": "number" }
+        },
+        "required": ["startSec", "endSec", "durationSec"],
+        "additionalProperties": false
+      },
+      "answer": {
+        "type": "string",
+        "description": "Direct answer when question is provided; otherwise a concise clip-level conclusion."
+      },
+      "summary": { "type": "string" },
+      "timeline": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "start": { "type": "number" },
+            "end": { "type": "number" },
+            "transcript": { "type": "string" },
+            "ocr": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "visual": { "type": "string" },
+            "events": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "confidence": { "type": "number" },
+            "assets": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            }
+          },
+          "required": ["start", "end", "visual", "events", "confidence"],
+          "additionalProperties": false
+        }
+      },
+      "evidence": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "start": { "type": "number" },
+            "end": { "type": "number" },
+            "kind": {
+              "type": "string",
+              "enum": ["transcript", "ocr", "frame", "visual_reasoning"]
+            },
+            "text": { "type": "string" },
+            "asset": { "type": "string" }
+          },
+          "required": ["start", "end", "kind", "text"],
+          "additionalProperties": false
+        }
+      },
+      "resources": {
+        "type": "object",
+        "additionalProperties": { "type": "string" }
+      },
+      "warnings": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "modelInfo": {
+        "type": "object",
+        "properties": {
+          "api": { "type": "string" },
+          "model": { "type": "string" },
+          "frameCount": { "type": "integer" }
+        },
+        "required": ["api", "model", "frameCount"],
+        "additionalProperties": true
+      }
+    },
+    "required": ["videoId", "clip", "summary", "timeline", "evidence", "resources", "warnings", "modelInfo"],
     "additionalProperties": false
   }
 }
@@ -282,6 +388,166 @@ get_video_asset
 > “看看 12:30 到 14:00 这段 UI 是怎么操作的。”
 
 不要让它重新全量分析整支视频。
+
+服务端执行策略：
+
+1. 先把 `source` 解析成 `videoId`，命中已有 `video_probe` / `video_analyze` 缓存时只截取 `[startSec, endSec]` 范围内的 transcript、OCR、keyframes 和 timeline。
+2. 没有缓存时，只对这个 clip 做最小处理：`ffmpeg` 裁剪音频、抽关键帧、OCR，再把这些材料交给 VLM/LLM。不要回退成整支视频 deep analyze。
+3. `fast` 最多用少量关键帧 + transcript；`balanced` 用关键帧 + OCR + transcript；`deep` 可以增加场景边界帧、相邻上下文和更严格的结构化校验。
+4. 返回必须仍然是结构化 timeline/evidence，不要只返回一段 Markdown。所有 `timeline.start/end` 必须落在 clip 范围内。
+
+OpenAI 适配建议：
+
+OpenAI 官方 Responses API 的创建端点是 `POST /v1/responses`，可以接收 text/image 输入并产出 text/JSON 输出；这个 tool 的云端 VLM/LLM 步骤适合走 Responses API，而不是自己手写 `RestClient` 拼 HTTP 协议。([OpenAI Responses API][2])
+
+你加的：
+
+```kotlin
+implementation("org.springframework.ai:spring-ai-starter-model-openai")
+```
+
+能用上，但边界要分清：
+
+- 它会启用 Spring AI OpenAI ChatModel，适合普通 `ChatClient` 总结、问答、JSON schema 输出。
+- Spring AI 这个 OpenAI ChatModel 的默认路径是 `/v1/chat/completions`，不是 `/v1/responses`。([Spring AI OpenAI Chat][3])
+- 当前依赖树里它也传递带来了 `com.openai:openai-java`，所以你可以直接用官方 OpenAI Java SDK 的 `OpenAIClient.responses().create(...)` 来调用 Responses API。
+- 如果后续代码直接 import `com.openai.*`，建议显式加 `implementation("com.openai:openai-java:<当前版本>")`，或者改用 Spring AI 的 `spring-ai-starter-model-openai-sdk` 走官方 SDK 体系；不要把它隐式绑死在 starter 的传递依赖上。Spring AI 官方 SDK starter 使用 OpenAI Java SDK，并自动识别 `OPENAI_BASE_URL` / `OPENAI_API_KEY`。([Spring AI OpenAI SDK][4])
+
+环境变量建议：
+
+```yaml
+video:
+  analysis:
+    openai:
+      # OpenAI Java SDK 的 baseUrl 通常应包含 /v1；如果你的网关已经映射了 /v1，按网关要求配置。
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
+      api-key: ${OPENAI_API_KEY}
+      model: ${OPENAI_MODEL}
+```
+
+Adapter 形态建议：
+
+```kotlin
+@Bean
+fun openAIClient(properties: VideoOpenAiProperties): OpenAIClient =
+    OpenAIOkHttpClient.builder()
+        .baseUrl(properties.baseUrl)
+        .apiKey(properties.apiKey)
+        .build()
+
+fun analyzeClip(request: VideoAnalyzeClipRequest): VideoAnalyzeClipResult {
+    val materials = clipMaterialService.prepare(
+        source = request.source,
+        startSec = request.startSec,
+        endSec = request.endSec,
+        maxFrames = request.maxFrames,
+        useCachedAnalysis = request.useCachedAnalysis,
+    )
+
+    val params = ResponseCreateParams.builder()
+        .model(properties.model)
+        .instructions(videoClipSystemPrompt)
+        .input(buildClipPrompt(materials, request.question, request.focus))
+        .text(VideoAnalyzeClipResult::class.java, JsonSchemaLocalValidation.YES)
+        .build()
+
+    return openAIClient.responses()
+        .create(params)
+        .output()
+        .asSequence()
+        .mapNotNull { it.message().orElse(null) }
+        .flatMap { it.content().asSequence() }
+        .mapNotNull { it.outputText().orElse(null) }
+        .first()
+}
+```
+
+这里 `buildClipPrompt(...)` 应只放 clip 内材料：
+
+```json
+{
+  "clip": { "startSec": 750.0, "endSec": 840.0 },
+  "question": "这段 UI 是怎么操作的？",
+  "transcript": [{ "start": 752.1, "end": 760.8, "text": "..." }],
+  "ocr": [{ "time": 756.0, "text": ["Create Role", "Permission"] }],
+  "frames": [
+    { "time": 756.0, "asset": "video://vid_abc123/frames/000756.jpg", "description": "..." }
+  ],
+  "previousTimelineContext": [
+    { "start": 720.0, "end": 750.0, "summary": "..." }
+  ]
+}
+```
+
+注意：图片输入可以直接交给 Responses API，但 MCP tool 输出里仍建议只返回 `video://...` resource URI，不要把 base64 图片塞回 tool result。
+
+#### Bilibili 便捷接口：`bilibili_video_analyze_clip`
+
+用途：分析 Bilibili 视频的某个时间片段。它不是另一套分析管线，而是 Bilibili 专用的 source adapter：先把 `url` / `aid` / `bvid` 规范化成 Bilibili 视频 URL，再复用 `video_analyze_clip` 的裁剪、转录、抽帧和 Responses API 分析实现。
+
+```json
+{
+  "name": "bilibili_video_analyze_clip",
+  "description": "Analyze a specific time range of a Bilibili video with transcript, keyframes, OCR-oriented visual reasoning, and the OpenAI Responses API.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "description": "Optional Bilibili video page URL, for example https://www.bilibili.com/video/BV1Sx421S7TV/."
+      },
+      "aid": {
+        "type": "string",
+        "description": "Optional Bilibili AV id. Used when url is not provided."
+      },
+      "bvid": {
+        "type": "string",
+        "description": "Optional Bilibili BV id. Used when url is not provided."
+      },
+      "startSec": { "type": "number" },
+      "endSec": { "type": "number" },
+      "question": {
+        "type": "string",
+        "description": "Optional focused question for this clip."
+      },
+      "analysisDepth": {
+        "type": "string",
+        "enum": ["fast", "balanced", "deep"],
+        "default": "balanced"
+      },
+      "focus": {
+        "type": "string",
+        "description": "Comma-separated focus values: summary, ui, code, slides, ocr, visual_details, actions, errors."
+      },
+      "maxFrames": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 24,
+        "default": 8
+      },
+      "useCachedAnalysis": {
+        "type": "boolean",
+        "default": true,
+        "description": "Reserved for future cache reuse. Current implementation still prepares clip material for each call."
+      },
+      "language": {
+        "type": "string",
+        "default": "auto"
+      }
+    },
+    "required": ["startSec", "endSec"],
+    "additionalProperties": false
+  },
+  "outputSchema": "Same as video_analyze_clip"
+}
+```
+
+校验策略：
+
+1. `url` / `aid` / `bvid` 至少提供一个；优先使用 `url`，其次 `bvid`，最后 `aid`。
+2. `url` 必须是 Bilibili `/video/` 页面；`bvid` 必须形如 `BV1Sx421S7TV`；`aid` 只允许数字。
+3. `endSec` 必须大于 `startSec`；服务端只处理这个片段，不回退成整支视频分析。
+4. 模型调用仍然必须走 `POST /v1/responses`，不走 chat/completions。
 
 ---
 
@@ -443,17 +709,18 @@ get_video_asset
 
 ## 我推荐的最终 tool 清单
 
-| Tool                 | 必要性 | 作用                   |
-| -------------------- | --: | -------------------- |
-| `video_probe`        |  必须 | 探测视频、估算成本、判断缓存       |
-| `video_transcribe`   |  必须 | 快速转录                 |
-| `video_analyze`      |  必须 | 全量多模态分析              |
-| `video_analyze_clip` |  必须 | 分析片段                 |
-| `video_ask`          |  必须 | 对已分析视频问答             |
-| `video_compare`      |  推荐 | 多视频对比                |
-| `video_job_status`   |  必须 | 长任务轮询                |
-| `video_job_result`   |  必须 | 获取长任务结果              |
-| `video_get_asset`    |  可选 | 获取某一帧、字幕、OCR 文件、音频片段 |
+| Tool                           | 必要性 | 作用                         |
+| ------------------------------ | --: | -------------------------- |
+| `video_probe`                  |  必须 | 探测视频、估算成本、判断缓存             |
+| `video_transcribe`             |  必须 | 快速转录                       |
+| `video_analyze`                |  必须 | 全量多模态分析                    |
+| `video_analyze_clip`           |  必须 | 分析片段                       |
+| `bilibili_video_analyze_clip`  |  推荐 | Bilibili URL/BV/AV 片段分析便捷入口 |
+| `video_ask`                    |  必须 | 对已分析视频问答                   |
+| `video_compare`                |  推荐 | 多视频对比                      |
+| `video_job_status`             |  必须 | 长任务轮询                      |
+| `video_job_result`             |  必须 | 获取长任务结果                    |
+| `video_get_asset`              |  可选 | 获取某一帧、字幕、OCR 文件、音频片段       |
 
 如果只能做 MVP，我会先做这 4 个：
 
@@ -607,3 +874,6 @@ detect_scenes
 最理想的产品形态是：**`video_analyze` 生成结构化视频知识库，`video_ask` 负责后续所有交互**。这样既像 Contendeo，又比 Contendeo 更适合接你自己的模型和私有部署。
 
 [1]: https://modelcontextprotocol.io/specification/2025-11-25/server/tools "Tools - Model Context Protocol"
+[2]: https://platform.openai.com/docs/api-reference/responses "Responses - OpenAI API Reference"
+[3]: https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html "OpenAI Chat - Spring AI Reference"
+[4]: https://docs.spring.io/spring-ai/reference/api/chat/openai-sdk-chat.html "OpenAI SDK Chat (Official) - Spring AI Reference"

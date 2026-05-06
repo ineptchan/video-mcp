@@ -13,7 +13,10 @@ import top.inept.videomcp.common.BilibiliResponse
 import top.inept.videomcp.exception.client.BilibiliApiException
 import top.inept.videomcp.exception.client.BilibiliRequestValidationException
 import top.inept.videomcp.extensions.dataOrThrow
+import top.inept.videomcp.service.video.VideoClipAnalysisService
 import top.inept.videomcp.service.video.VideoTranscriptionService
+import top.inept.videomcp.service.video.model.VideoAnalyzeClipRequest
+import top.inept.videomcp.service.video.model.VideoAnalyzeClipResult
 import top.inept.videomcp.service.video.model.VideoTranscribeRequest
 import top.inept.videomcp.service.video.model.VideoTranscribeResult
 import top.inept.videomcp.validation.bilibili.AtLeastOneBilibiliVideoSource
@@ -25,6 +28,7 @@ import java.net.URI
 class VideoMcpTools(
     private val videoClient: VideoClient,
     private val transcriptionService: VideoTranscriptionService,
+    private val clipAnalysisService: VideoClipAnalysisService,
 ) {
     @AtLeastOneVideoId
     @McpTool(
@@ -270,6 +274,116 @@ class VideoMcpTools(
         )
     }
 
+    @McpTool(
+        name = "bilibili_video_analyze_clip",
+        annotations = McpTool.McpAnnotations(
+            readOnlyHint = false,
+            destructiveHint = false,
+            idempotentHint = true,
+            openWorldHint = true
+        ),
+        description = """
+            Analyze a specific time range of a Bilibili video using the OpenAI Responses API, not chat/completions.
+            Provide exactly one preferred source form when possible: url, aid, or bvid.
+            If url is provided it is used directly. Otherwise this tool builds a canonical Bilibili video URL from bvid or aid.
+
+            Parameters:
+            - url: Optional Bilibili video page URL, for example https://www.bilibili.com/video/BV1Sx421S7TV/.
+            - aid: Optional Bilibili AV id, for example 13502509.
+            - bvid: Optional Bilibili BV id, for example BV1Sx421S7TV.
+            - startSec: Required. Clip start time in seconds.
+            - endSec: Required. Clip end time in seconds. Must be greater than startSec.
+            - question: Optional focused question for this clip.
+            - analysisDepth: Optional. fast, balanced, or deep. Defaults to balanced.
+            - focus: Optional comma-separated focus values: summary, ui, code, slides, ocr, visual_details, actions, errors.
+            - maxFrames: Optional. 1..24. Defaults to 8.
+            - useCachedAnalysis: Optional. Reserved for cache reuse. Defaults to true.
+            - language: Optional ASR language code. Defaults to auto.
+
+            Pipeline:
+            - yt-dlp downloads the Bilibili video into data/video-cache.
+            - ffmpeg clips only the requested time range.
+            - Whisper transcribes the short clip when audio is available.
+            - ffmpeg extracts bounded keyframes for the clip.
+            - The official OpenAI Java SDK calls POST /v1/responses with transcript plus keyframes.
+
+            Returns:
+            - videoId, clip, answer, summary, timeline, evidence, resources, warnings, and modelInfo.
+            - modelInfo.api is responses.
+        """
+    )
+    fun analyzeBilibiliVideoClip(
+        @McpToolParam(
+            description = "Bilibili video page URL, for example https://www.bilibili.com/video/BV1Sx421S7TV/.",
+            required = false
+        )
+        url: String?,
+        @McpToolParam(
+            description = "Bilibili AV id, for example 13502509. Used when url is not provided.",
+            required = false
+        )
+        aid: String?,
+        @McpToolParam(
+            description = "Bilibili BV id, for example BV1Sx421S7TV. Used when url is not provided.",
+            required = false
+        )
+        bvid: String?,
+        @McpToolParam(
+            description = "Clip start time in seconds.",
+            required = true
+        )
+        startSec: Double,
+        @McpToolParam(
+            description = "Clip end time in seconds. Must be greater than startSec.",
+            required = true
+        )
+        endSec: Double,
+        @McpToolParam(
+            description = "Optional focused question for this clip.",
+            required = false
+        )
+        question: String?,
+        @McpToolParam(
+            description = "Analysis depth: fast, balanced, or deep.",
+            required = false
+        )
+        analysisDepth: String?,
+        @McpToolParam(
+            description = "Comma-separated focus values: summary, ui, code, slides, ocr, visual_details, actions, errors.",
+            required = false
+        )
+        focus: String?,
+        @McpToolParam(
+            description = "Maximum keyframes to send to Responses API. Range: 1..24.",
+            required = false
+        )
+        maxFrames: Int?,
+        @McpToolParam(
+            description = "Reuse cached transcript/keyframe analysis when available. Defaults to true.",
+            required = false
+        )
+        useCachedAnalysis: Boolean?,
+        @McpToolParam(
+            description = "Optional ASR language code, such as zh, en, ja. Use auto when unknown.",
+            required = false
+        )
+        language: String?,
+    ): VideoAnalyzeClipResult {
+        return clipAnalysisService.analyze(
+            VideoAnalyzeClipRequest(
+                source = bilibiliSourceUrl(url = url, aid = aid, bvid = bvid),
+                startSec = startSec,
+                endSec = endSec,
+                question = question,
+                analysisDepth = analysisDepth?.ifBlank { "balanced" } ?: "balanced",
+                focus = parseFocus(focus),
+                maxFrames = maxFrames ?: 8,
+                useCachedAnalysis = useCachedAnalysis ?: true,
+                language = language?.ifBlank { "auto" } ?: "auto"
+            )
+        )
+    }
+
     private fun BilibiliResponse<VideoViewResponse>.videoInfoDataOrThrow(
         aid: String?,
         bvid: String?
@@ -311,6 +425,14 @@ class VideoMcpTools(
         } else {
             "$detail. API message: $message."
         }
+    }
+
+    private fun parseFocus(focus: String?): List<String> {
+        return focus
+            ?.split(',')
+            ?.mapNotNull { it.trim().takeIf(String::isNotBlank) }
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOf("summary", "ocr", "visual_details", "actions")
     }
 
     private fun bilibiliSourceUrl(url: String?, aid: String?, bvid: String?): String {

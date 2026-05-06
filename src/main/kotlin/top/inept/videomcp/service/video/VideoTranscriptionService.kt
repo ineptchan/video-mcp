@@ -37,7 +37,7 @@ class VideoTranscriptionService(
             warnings.add("Speaker diarization was requested, but hwdsl2/whisper-server does not expose diarization in its OpenAI-compatible API; speaker fields are null.")
         }
 
-        val source = resolveVideoSource(request.source)
+        val source = resolveVideoSource(request.source, request.cacheKey)
         val probe = processingService.probe(source.videoFile)
         if (probe.streams.none { it.codecType == "audio" }) {
             throw IllegalArgumentException(
@@ -78,6 +78,7 @@ class VideoTranscriptionService(
         val language = languageOrRequested(whisper.language, request.language)
         val resources = writeTranscriptResources(
             videoId = source.videoId,
+            artifactPrefix = request.artifactPrefix,
             text = text,
             plain = plain,
             srt = srt,
@@ -103,9 +104,9 @@ class VideoTranscriptionService(
         )
     }
 
-    private fun resolveVideoSource(source: String): ResolvedVideoSource {
+    private fun resolveVideoSource(source: String, cacheKey: String?): ResolvedVideoSource {
         return if (source.startsWith("http://", ignoreCase = true) || source.startsWith("https://", ignoreCase = true)) {
-            val download = downloadService.download(VideoDownloadRequest(sourceUrl = source))
+            val download = downloadService.download(VideoDownloadRequest(sourceUrl = source, cacheKey = cacheKey))
             ResolvedVideoSource(
                 videoId = download.cacheKey,
                 videoFile = download.video.path
@@ -116,7 +117,10 @@ class VideoTranscriptionService(
                 "source must be an existing local file, file URI, or HTTP(S) URL: $source"
             }
             ResolvedVideoSource(
-                videoId = cacheService.cacheKeyForPath(path),
+                videoId = cacheKey
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { cacheService.sanitizeFileName(it) }
+                    ?: cacheService.cacheKeyForPath(path),
                 videoFile = path
             )
         }
@@ -168,6 +172,7 @@ class VideoTranscriptionService(
 
     private fun writeTranscriptResources(
         videoId: String,
+        artifactPrefix: String?,
         text: String,
         plain: String,
         srt: String,
@@ -175,10 +180,15 @@ class VideoTranscriptionService(
         language: String?,
         segments: List<TranscriptSegment>,
     ): TranscriptResources {
-        val jsonPath = cacheService.resolveInsideCache(videoId, "transcript.json")
-        val plainPath = cacheService.resolveInsideCache(videoId, "transcript.txt")
-        val srtPath = cacheService.resolveInsideCache(videoId, "transcript.srt")
-        val vttPath = cacheService.resolveInsideCache(videoId, "transcript.vtt")
+        val prefix = artifactPrefix
+            ?.takeIf { it.isNotBlank() }
+            ?.let { cacheService.sanitizeFileName(it) }
+            ?.let { "$it-" }
+            .orEmpty()
+        val jsonPath = cacheService.resolveInsideCache(videoId, "${prefix}transcript.json")
+        val plainPath = cacheService.resolveInsideCache(videoId, "${prefix}transcript.txt")
+        val srtPath = cacheService.resolveInsideCache(videoId, "${prefix}transcript.srt")
+        val vttPath = cacheService.resolveInsideCache(videoId, "${prefix}transcript.vtt")
 
         val transcriptJson = mapOf(
             "videoId" to videoId,

@@ -5,11 +5,15 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.module.kotlin.readValue
+import io.modelcontextprotocol.spec.McpSchema
 import top.inept.videomcp.clients.bilibili.response.VideoViewResponse
 import top.inept.videomcp.common.BilibiliResponse
+import top.inept.videomcp.resources.video.VideoProcessingToolsResource
 import top.inept.videomcp.service.video.TranscriptFormatter
 import top.inept.videomcp.service.video.VideoCacheService
 import top.inept.videomcp.service.video.model.TranscriptSegment
+import java.nio.file.Files
+import java.util.Base64
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -18,20 +22,23 @@ import kotlin.test.assertTrue
 @SpringBootTest
 class VideoMcpApplicationTests {
 
-	@Autowired
-	lateinit var objectMapper: ObjectMapper
+    @Autowired
+    lateinit var objectMapper: ObjectMapper
 
-	@Autowired
-	lateinit var videoCacheService: VideoCacheService
+    @Autowired
+    lateinit var videoCacheService: VideoCacheService
 
-	@Test
-	fun contextLoads() {
-	}
+    @Autowired
+    lateinit var videoProcessingToolsResource: VideoProcessingToolsResource
 
-	@Test
-	fun parsesBilibiliVideoViewResponse() {
-		val response = objectMapper.readValue<BilibiliResponse<VideoViewResponse>>(
-			"""
+    @Test
+    fun contextLoads() {
+    }
+
+    @Test
+    fun parsesBilibiliVideoViewResponse() {
+        val response = objectMapper.readValue<BilibiliResponse<VideoViewResponse>>(
+            """
 			{
 			  "code": 0,
 			  "message": "OK",
@@ -136,25 +143,25 @@ class VideoMcpApplicationTests {
 			  }
 			}
 			""".trimIndent()
-		)
+        )
 
-		val data = assertNotNull(response.data)
+        val data = assertNotNull(response.data)
 
-		assertEquals("BV1ex411J7GE", data.bvid)
-		assertEquals(2037, data.tidV2)
-		assertEquals("sample desc", data.descV2?.first()?.rawText)
-		assertEquals("耐久56的木镐", data.owner?.name)
-		assertEquals(52283, data.stat?.favorite)
-		assertEquals("00. 宣传短片", data.pages?.first()?.part)
-		assertEquals(false, data.subtitle?.allowSubmit)
-		assertEquals("", data.userGarb?.urlImageAniCut)
-		assertTrue(data.honorReply?.honor == null)
-	}
+        assertEquals("BV1ex411J7GE", data.bvid)
+        assertEquals(2037, data.tidV2)
+        assertEquals("sample desc", data.descV2?.first()?.rawText)
+        assertEquals("耐久56的木镐", data.owner?.name)
+        assertEquals(52283, data.stat?.favorite)
+        assertEquals("00. 宣传短片", data.pages?.first()?.part)
+        assertEquals(false, data.subtitle?.allowSubmit)
+        assertEquals("", data.userGarb?.urlImageAniCut)
+        assertTrue(data.honorReply?.honor == null)
+    }
 
-	@Test
-	fun parsesBilibiliVideoViewPageWithoutDimension() {
-		val response = objectMapper.readValue<BilibiliResponse<VideoViewResponse>>(
-			"""
+    @Test
+    fun parsesBilibiliVideoViewPageWithoutDimension() {
+        val response = objectMapper.readValue<BilibiliResponse<VideoViewResponse>>(
+            """
 			{
 			  "code": 0,
 			  "message": "OK",
@@ -173,36 +180,112 @@ class VideoMcpApplicationTests {
 			  }
 			}
 			""".trimIndent()
-		)
+        )
 
-		val data = assertNotNull(response.data)
+        val data = assertNotNull(response.data)
 
-		assertEquals("old video", data.pages?.first()?.part)
-		assertEquals(null, data.pages?.first()?.dimension)
-	}
+        assertEquals("old video", data.pages?.first()?.part)
+        assertEquals(null, data.pages?.first()?.dimension)
+    }
 
-	@Test
-	fun formatsTranscriptAsSrtAndVtt() {
-		val segments = listOf(
-			TranscriptSegment(id = 0, start = 1.25, end = 3.5, text = "hello"),
-			TranscriptSegment(id = 1, start = 65.0, end = 66.75, text = "world")
-		)
+    @Test
+    fun formatsTranscriptAsSrtAndVtt() {
+        val segments = listOf(
+            TranscriptSegment(id = 0, start = 1.25, end = 3.5, text = "hello"),
+            TranscriptSegment(id = 1, start = 65.0, end = 66.75, text = "world")
+        )
 
-		val srt = TranscriptFormatter.toSrt(segments)
-		val vtt = TranscriptFormatter.toVtt(segments)
+        val srt = TranscriptFormatter.toSrt(segments)
+        val vtt = TranscriptFormatter.toVtt(segments)
 
-		assertTrue(srt.contains("00:00:01,250 --> 00:00:03,500"))
-		assertTrue(srt.contains("00:01:05,000 --> 00:01:06,750"))
-		assertTrue(vtt.startsWith("WEBVTT"))
-		assertTrue(vtt.contains("00:00:01.250 --> 00:00:03.500"))
-	}
+        assertTrue(srt.contains("00:00:01,250 --> 00:00:03,500"))
+        assertTrue(srt.contains("00:01:05,000 --> 00:01:06,750"))
+        assertTrue(vtt.startsWith("WEBVTT"))
+        assertTrue(vtt.contains("00:00:01.250 --> 00:00:03.500"))
+    }
 
-	@Test
-	fun videoResourceLookupRejectsUnsupportedAssetNames() {
-		val exception = assertFailsWith<IllegalArgumentException> {
-			videoCacheService.existingResourceFile("test-video", "audio.wav")
-		}
+    @Test
+    fun videoResourceLookupRejectsUnsupportedAssetNames() {
+        val exception = assertFailsWith<IllegalArgumentException> {
+            videoCacheService.existingResourceFile("test-video", "audio.wav")
+        }
 
-		assertTrue(exception.message.orEmpty().contains("Unsupported video resource asset"))
-	}
+        assertTrue(exception.message.orEmpty().contains("Unsupported video resource asset"))
+    }
+
+    @Test
+    fun videoResourceLookupReadsTextAndBinaryClipAssets() {
+        val cacheKey = uniqueCacheKey("resource-read-test")
+        val directory = videoCacheService.cacheDirectory(cacheKey)
+        val transcript = directory.resolve("clip-8_0-10_0-transcript.txt")
+        val frame = directory.resolve("frame-9_0.jpg")
+
+        try {
+            Files.writeString(transcript, "hello clip")
+            Files.write(frame, byteArrayOf(1, 2, 3))
+
+            val transcriptContent =
+                videoProcessingToolsResource.videoCacheAsset(cacheKey, transcript.fileName.toString())
+                    .contents()
+                    .single() as McpSchema.TextResourceContents
+            val frameContent = videoProcessingToolsResource.videoCacheAsset(cacheKey, frame.fileName.toString())
+                .contents()
+                .single() as McpSchema.BlobResourceContents
+
+            assertEquals("text/plain", transcriptContent.mimeType())
+            assertEquals("hello clip", transcriptContent.text())
+            assertEquals("image/jpeg", frameContent.mimeType())
+            assertEquals(Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3)), frameContent.blob())
+        } finally {
+            deleteIfExists(transcript)
+            deleteIfExists(frame)
+            deleteIfExists(directory)
+        }
+    }
+
+    @Test
+    fun downloadedVideoLookupPrefersOriginalVideoOverGeneratedClips() {
+        val cacheKey = uniqueCacheKey("downloaded-video-selection-test")
+        val directory = videoCacheService.cacheDirectory(cacheKey)
+        val clip = directory.resolve("clip-8_0-10_0.mp4")
+        val original = directory.resolve("video.mp4")
+
+        try {
+            Files.write(clip, byteArrayOf(1))
+            Files.write(original, byteArrayOf(1, 2))
+
+            val downloaded = assertNotNull(videoCacheService.findDownloadedVideo(cacheKey))
+
+            assertEquals("video.mp4", downloaded.fileName)
+            assertEquals(original.toAbsolutePath().normalize(), downloaded.path)
+        } finally {
+            deleteIfExists(clip)
+            deleteIfExists(original)
+            deleteIfExists(directory)
+        }
+    }
+
+    @Test
+    fun downloadedVideoLookupIgnoresGeneratedClipWhenOriginalIsMissing() {
+        val cacheKey = uniqueCacheKey("downloaded-video-selection-clip-only-test")
+        val directory = videoCacheService.cacheDirectory(cacheKey)
+        val clip = directory.resolve("clip-8_0-10_0.mp4")
+
+        try {
+            Files.write(clip, byteArrayOf(1))
+
+            assertEquals(null, videoCacheService.findDownloadedVideo(cacheKey))
+        } finally {
+            deleteIfExists(clip)
+            deleteIfExists(directory)
+        }
+    }
+
+    private fun uniqueCacheKey(prefix: String): String {
+        return "$prefix-${System.nanoTime()}"
+    }
+
+    private fun deleteIfExists(path: java.nio.file.Path) {
+        runCatching { Files.deleteIfExists(path) }
+    }
 }
