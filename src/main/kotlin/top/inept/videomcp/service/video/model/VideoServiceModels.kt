@@ -1,0 +1,109 @@
+package top.inept.videomcp.service.video.model
+
+import java.nio.file.Path
+import kotlin.io.path.name
+
+data class CachedVideoFile(
+    val cacheKey: String,
+    val fileName: String,
+    val path: Path,
+    val sizeBytes: Long,
+)
+
+data class VideoDownloadRequest(
+    val sourceUrl: String,
+    val cacheKey: String? = null,
+    val cookiesFile: Path? = null,
+    val forceRefresh: Boolean = false,
+)
+
+data class VideoDownloadResult(
+    val cacheKey: String,
+    val video: CachedVideoFile,
+    val metadataJson: Path?,
+    val command: List<String>,
+    val stdout: String,
+    val stderr: String,
+)
+
+data class PrepareVideoMaterialRequest(
+    val sourceUrl: String,
+    val cacheKey: String? = null,
+    val cookiesFile: Path? = null,
+    val forceRefresh: Boolean = false,
+    val extractAudio: Boolean = true,
+    val frameIntervalSeconds: Double = 30.0,
+    val maxFrames: Int = 120,
+)
+
+data class PrepareVideoMaterialResult(
+    val download: VideoDownloadResult,
+    val probe: VideoProbeResult,
+    val audio: ExtractAudioResult?,
+    val frames: List<ExtractFrameResult>,
+)
+
+data class VideoProbeResult(
+    val source: Path,
+    val format: VideoFormatInfo?,
+    val streams: List<VideoStreamInfo>,
+    val rawJson: String,
+)
+
+data class VideoFormatInfo(
+    val durationSeconds: Double?,
+    val sizeBytes: Long?,
+    val bitRate: Long?,
+    val formatName: String?,
+)
+
+data class VideoStreamInfo(
+    val index: Int,
+    val codecType: String?,
+    val codecName: String?,
+    val width: Int?,
+    val height: Int?,
+    val durationSeconds: Double?,
+    val bitRate: Long?,
+)
+
+data class ExtractAudioRequest(
+    val source: Path,
+    val outputFileName: String? = null,
+    val sampleRate: Int = 16000,
+    val channels: Int = 1,
+)
+
+data class ExtractAudioResult(
+    val source: Path,
+    val audio: CachedVideoFile,
+    val command: List<String>,
+)
+
+data class ExtractFrameRequest(
+    val source: Path,
+    val timestampSeconds: Double,
+    val outputFileName: String? = null,
+)
+
+data class ExtractFrameResult(
+    val source: Path,
+    val frame: CachedVideoFile,
+    val command: List<String>,
+)
+
+data class CreateClipRequest(
+    val source: Path,
+    val startSeconds: Double,
+    val durationSeconds: Double,
+    val outputFileName: String? = null,
+    val reencode: Boolean = false,
+)
+
+data class CreateClipResult(
+    val source: Path,
+    val clip: CachedVideoFile,
+    val command: List<String>,
+)
+
+internal fun Path.asCacheKeyFallback(): String = fileName?.name ?: "video"
