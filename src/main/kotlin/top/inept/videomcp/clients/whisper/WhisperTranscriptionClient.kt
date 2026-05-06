@@ -31,7 +31,7 @@ class WhisperTranscriptionClient(
     private val httpClient: HttpClient by lazy {
         val builder = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
-            .connectTimeout(CONNECT_TIMEOUT)
+            .connectTimeout(Duration.ofSeconds(properties.whisper.connectTimeoutSeconds))
         if (shouldTrustLocalhostCertificate()) {
             builder.sslContext(localTrustAllSslContext())
             builder.sslParameters(SSLParameters().apply { endpointIdentificationAlgorithm = "" })
@@ -40,8 +40,11 @@ class WhisperTranscriptionClient(
     }
 
     private val restClient: RestClient by lazy {
+        val requestFactory = JdkClientHttpRequestFactory(httpClient).apply {
+            setReadTimeout(Duration.ofSeconds(properties.whisper.readTimeoutSeconds))
+        }
         RestClient.builder()
-            .requestFactory(JdkClientHttpRequestFactory(httpClient))
+            .requestFactory(requestFactory)
             .build()
     }
 
@@ -146,10 +149,6 @@ class WhisperTranscriptionClient(
         return SSLContext.getInstance("TLS").apply {
             init(null, trustManagers, java.security.SecureRandom())
         }
-    }
-
-    private companion object {
-        val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(10)
     }
 }
 

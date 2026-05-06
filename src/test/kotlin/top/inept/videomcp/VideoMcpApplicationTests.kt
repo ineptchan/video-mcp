@@ -8,15 +8,25 @@ import tools.jackson.module.kotlin.readValue
 import io.modelcontextprotocol.spec.McpSchema
 import top.inept.videomcp.clients.bilibili.response.VideoViewResponse
 import top.inept.videomcp.common.BilibiliResponse
+import top.inept.videomcp.config.properties.VideoAnalysisProperties
+import top.inept.videomcp.config.properties.VideoProcessingProperties
+import top.inept.videomcp.config.properties.VideoTranscriptionProperties
+import top.inept.videomcp.infrastructure.process.ExecutableResolver
+import top.inept.videomcp.infrastructure.process.ExternalProcessRunner
 import top.inept.videomcp.resources.video.VideoProcessingToolsResource
 import top.inept.videomcp.service.video.TranscriptFormatter
 import top.inept.videomcp.service.video.VideoAnalysisService
+import top.inept.videomcp.service.video.VideoAsyncTaskService
 import top.inept.videomcp.service.video.VideoClipAnalysisService
 import top.inept.videomcp.service.video.VideoCacheService
+import top.inept.videomcp.service.video.VideoHealthCheckService
 import top.inept.videomcp.service.video.analysisResourcesWithServerOverrides
+import top.inept.videomcp.service.video.model.VideoAsyncTaskSnapshot
+import top.inept.videomcp.service.video.model.VideoHealthCheckRequest
 import top.inept.videomcp.service.video.model.TranscriptSegment
 import java.nio.file.Files
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -33,6 +43,12 @@ class VideoMcpApplicationTests {
 
     @Autowired
     lateinit var videoProcessingToolsResource: VideoProcessingToolsResource
+
+    @Autowired
+    lateinit var videoHealthCheckService: VideoHealthCheckService
+
+    @Autowired
+    lateinit var videoAsyncTaskService: VideoAsyncTaskService
 
     @Test
     fun contextLoads() {
@@ -305,6 +321,118 @@ class VideoMcpApplicationTests {
     }
 
     @Test
+    fun videoHealthCheckReportsLocalChecksWithoutRemoteProbeByDefault() {
+        val result = videoHealthCheckService.check(VideoHealthCheckRequest())
+
+        assertTrue(result.checks.any { it.name == "cache" })
+        assertTrue(result.checks.any { it.name == "yt-dlp" })
+        assertTrue(result.checks.any { it.name == "ffmpeg" })
+        assertTrue(result.checks.any { it.name == "ffprobe" })
+        assertTrue(result.checks.any { it.name == "whisper-config" })
+        assertTrue(result.checks.any { it.name == "openai-config" })
+        assertTrue(result.checks.none { it.name.endsWith("-remote") })
+        assertEquals(result.checks.size, result.summary.ok + result.summary.warning + result.summary.error)
+        assertTrue(result.status in setOf("ok", "warning", "error"))
+    }
+
+    @Test
+    fun videoHealthCheckWithRemoteProbeDoesNotThrowForInvalidBaseUrls() {
+        val service = VideoHealthCheckService(
+            cacheService = videoCacheService,
+            processRunner = ExternalProcessRunner(ExecutableResolver()),
+            processingProperties = VideoProcessingProperties(
+                executables = VideoProcessingProperties.Executables(
+                    ytDlp = "",
+                    ffmpeg = "",
+                    ffprobe = ""
+                )
+            ),
+            transcriptionProperties = VideoTranscriptionProperties(
+                whisper = VideoTranscriptionProperties.Whisper(baseUrl = "not a url")
+            ),
+            analysisProperties = VideoAnalysisProperties(
+                openai = VideoAnalysisProperties.OpenAi(baseUrl = "file:///tmp")
+            )
+        )
+
+        val result = service.check(VideoHealthCheckRequest(probeRemote = true))
+
+        assertEquals("error", result.status)
+        assertTrue(result.checks.any { it.name == "whisper-config" && it.status == "error" })
+        assertTrue(result.checks.any { it.name == "openai-config" && it.status == "error" })
+        assertTrue(result.checks.none { it.name.endsWith("-remote") })
+    }
+
+    @Test
+    fun videoToolsResourceAdvertisesHealthCheck() {
+        assertTrue(videoProcessingToolsResource.videoTools().contains("video_health_check"))
+    }
+
+    @Test
+    fun videoAsyncTaskServiceRunsGenericTaskToCompletion() {
+        val submitted = videoAsyncTaskService.submitTask(
+            type = "test",
+            request = mapOf("source" to "unit-test")
+        ) {
+            mapOf("ok" to true)
+        }
+
+        val task = awaitTaskStatus(submitted.task.taskId, "succeeded")
+
+        assertEquals("test", task.type)
+        assertEquals("succeeded", task.status)
+        assertEquals(mapOf("ok" to true), task.result)
+        assertEquals(null, task.error)
+    }
+
+    @Test
+    fun videoAsyncTaskServiceCancelsRunningTask() {
+        val submitted = videoAsyncTaskService.submitTask(
+            type = "test-cancel",
+            request = mapOf("source" to "unit-test")
+        ) {
+            Thread.sleep(TimeUnit.SECONDS.toMillis(10))
+            "should-not-complete"
+        }
+
+        val cancellation = videoAsyncTaskService.cancelTask(submitted.task.taskId)
+        val task = awaitTaskStatus(submitted.task.taskId, "cancelled", "cancelling")
+
+        assertEquals(submitted.task.taskId, cancellation.taskId)
+        assertTrue(cancellation.cancelRequested)
+        assertTrue(task.status in setOf("cancelled", "cancelling"))
+    }
+
+    @Test
+    fun executableResolverFindsWindowsExecutableCandidateInSearchPath() {
+        val directory = Files.createTempDirectory("executable-resolver-test")
+        val executable = directory.resolve("yt-dlp.exe")
+
+        try {
+            Files.write(executable, byteArrayOf(1))
+
+            val resolved = ExecutableResolver().resolveInSearchPaths("yt-dlp", listOf(directory))
+
+            assertEquals(executable.toAbsolutePath().normalize(), resolved)
+        } finally {
+            deleteIfExists(executable)
+            deleteIfExists(directory)
+        }
+    }
+
+    @Test
+    fun videoToolsResourceAdvertisesAsyncTaskTools() {
+        val tools = videoProcessingToolsResource.videoTools()
+
+        assertTrue(tools.contains("video_task_submit_transcribe"))
+        assertTrue(tools.contains("video_task_submit_analyze"))
+        assertTrue(tools.contains("video_task_submit_analyze_clip"))
+        assertTrue(tools.contains("video_task_status"))
+        assertTrue(tools.contains("video_task_list"))
+        assertTrue(tools.contains("video_task_cancel"))
+    }
+
+    @Test
     fun analysisResourceMergeKeepsServerGeneratedUrisAuthoritative() {
         val merged = analysisResourcesWithServerOverrides(
             modelResources = mapOf(
@@ -350,6 +478,18 @@ class VideoMcpApplicationTests {
                 }
             }
         }
+    }
+
+    private fun awaitTaskStatus(taskId: String, vararg expectedStatuses: String): VideoAsyncTaskSnapshot {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (System.nanoTime() < deadline) {
+            val task = videoAsyncTaskService.getTask(taskId)
+            if (task.status in expectedStatuses) {
+                return task
+            }
+            Thread.sleep(25)
+        }
+        return videoAsyncTaskService.getTask(taskId)
     }
 
     private fun uniqueCacheKey(prefix: String): String {

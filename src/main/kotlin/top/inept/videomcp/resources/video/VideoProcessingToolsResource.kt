@@ -31,6 +31,86 @@ class VideoProcessingToolsResource(
               },
               "tools": [
                 {
+                  "name": "video_health_check",
+                  "description": "Diagnose runtime dependencies and configuration for the video MCP server.",
+                  "requiredParams": [],
+                  "optionalParams": ["probeRemote"],
+                  "params": {
+                    "probeRemote": "Optional boolean. Defaults to false. When true, sends lightweight OPTIONS requests to configured Whisper and OpenAI endpoints."
+                  },
+                  "checks": [
+                    "Cache directory exists and is writable.",
+                    "yt-dlp, ffmpeg, and ffprobe are available and respond to --version.",
+                    "Whisper base URL and timeout configuration are valid.",
+                    "OpenAI base URL, model, API key presence, timeout, and retries are valid.",
+                    "Optional remote endpoint reachability checks when probeRemote=true."
+                  ],
+                  "returns": {
+                    "status": "ok, warning, or error.",
+                    "checks": "Individual check results with name, status, message, and details.",
+                    "summary": "Counts of ok, warning, and error checks."
+                  }
+                },
+                {
+                  "name": "video_task_submit_transcribe",
+                  "description": "Submit a non-blocking transcription task. Parameters match video_transcribe.",
+                  "requiredParams": ["source"],
+                  "optionalParams": ["language", "diarization", "format"],
+                  "returns": {
+                    "task": "Queued task snapshot with taskId, type=transcribe, status, timestamps, and request summary."
+                  }
+                },
+                {
+                  "name": "video_task_submit_analyze",
+                  "description": "Submit a non-blocking whole-video analysis task. Parameters match video_analyze.",
+                  "requiredParams": ["source"],
+                  "optionalParams": ["analysisDepth", "focus", "frameSamplingStrategy", "frameIntervalSec", "maxFrames", "modelProfile", "language"],
+                  "returns": {
+                    "task": "Queued task snapshot with taskId, type=analyze, status, timestamps, and request summary."
+                  }
+                },
+                {
+                  "name": "video_task_submit_analyze_clip",
+                  "description": "Submit a non-blocking clip analysis task. Parameters match video_analyze_clip.",
+                  "requiredParams": ["source", "startSec", "endSec"],
+                  "optionalParams": ["question", "analysisDepth", "focus", "maxFrames", "useCachedAnalysis", "language"],
+                  "returns": {
+                    "task": "Queued task snapshot with taskId, type=analyze_clip, status, timestamps, and request summary."
+                  }
+                },
+                {
+                  "name": "video_task_status",
+                  "description": "Read one asynchronous video task. Completed tasks include result on success or error on failure/cancellation.",
+                  "requiredParams": ["taskId"],
+                  "optionalParams": [],
+                  "returns": {
+                    "taskId": "Task id.",
+                    "status": "queued, running, cancelling, succeeded, failed, or cancelled.",
+                    "result": "Present only when the task succeeded and this specific task is requested.",
+                    "error": "Present when the task failed or was cancelled."
+                  }
+                },
+                {
+                  "name": "video_task_list",
+                  "description": "List recent asynchronous video tasks without heavy result payloads.",
+                  "requiredParams": [],
+                  "optionalParams": ["status", "limit"],
+                  "params": {
+                    "status": "Optional filter: queued, running, cancelling, succeeded, failed, or cancelled.",
+                    "limit": "Optional result limit. Defaults to 20, maximum 200."
+                  }
+                },
+                {
+                  "name": "video_task_cancel",
+                  "description": "Request best-effort cancellation for an asynchronous video task.",
+                  "requiredParams": ["taskId"],
+                  "optionalParams": [],
+                  "notes": [
+                    "External process steps observe interruption and are force-killed.",
+                    "Remote HTTP calls may finish before cancellation is observed."
+                  ]
+                },
+                {
                   "name": "video_transcribe",
                   "description": "Transcribe video or audio with timestamps using the configured hwdsl2/whisper-server OpenAI-compatible API.",
                   "requiredParams": ["source"],

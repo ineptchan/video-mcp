@@ -10,12 +10,10 @@ import top.inept.videomcp.service.video.model.ExtractAudioRequest
 import top.inept.videomcp.service.video.model.TranscriptAsset
 import top.inept.videomcp.service.video.model.TranscriptResources
 import top.inept.videomcp.service.video.model.TranscriptSegment
-import top.inept.videomcp.service.video.model.VideoDownloadRequest
 import top.inept.videomcp.service.video.model.VideoProbeResult
 import top.inept.videomcp.service.video.model.VideoTranscribeModelInfo
 import top.inept.videomcp.service.video.model.VideoTranscribeRequest
 import top.inept.videomcp.service.video.model.VideoTranscribeResult
-import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -24,7 +22,7 @@ import kotlin.io.path.name
 @Service
 class VideoTranscriptionService(
     private val cacheService: VideoCacheService,
-    private val downloadService: YtDlpVideoDownloadService,
+    private val sourceResolver: VideoSourceResolver,
     private val processingService: FfmpegVideoProcessingService,
     private val whisperClient: WhisperTranscriptionClient,
     private val objectMapper: ObjectMapper,
@@ -37,7 +35,7 @@ class VideoTranscriptionService(
             warnings.add("Speaker diarization was requested, but hwdsl2/whisper-server does not expose diarization in its OpenAI-compatible API; speaker fields are null.")
         }
 
-        val source = resolveVideoSource(request.source, request.cacheKey)
+        val source = sourceResolver.resolve(request.source, request.cacheKey)
         val probe = processingService.probe(source.videoFile)
         if (probe.streams.none { it.codecType == "audio" }) {
             throw IllegalArgumentException(
@@ -102,38 +100,6 @@ class VideoTranscriptionService(
                 endpoint = whisperClient.endpoint()
             )
         )
-    }
-
-    private fun resolveVideoSource(source: String, cacheKey: String?): ResolvedVideoSource {
-        return if (source.startsWith("http://", ignoreCase = true) || source.startsWith("https://", ignoreCase = true)) {
-            val download = downloadService.download(VideoDownloadRequest(sourceUrl = source, cacheKey = cacheKey))
-            ResolvedVideoSource(
-                videoId = download.cacheKey,
-                videoFile = download.video.path
-            )
-        } else {
-            val path = pathFromSource(source)
-            require(Files.isRegularFile(path)) {
-                "source must be an existing local file, file URI, or HTTP(S) URL: $source"
-            }
-            ResolvedVideoSource(
-                videoId = cacheKey
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { cacheService.sanitizeFileName(it) }
-                    ?: cacheService.cacheKeyForPath(path),
-                videoFile = path
-            )
-        }
-    }
-
-    private fun pathFromSource(source: String): Path {
-        val path = if (source.startsWith("file:", ignoreCase = true)) {
-            Path.of(URI.create(source))
-        } else {
-            Path.of(source)
-        }
-
-        return path.toAbsolutePath().normalize()
     }
 
     private fun segmentsFrom(
@@ -233,11 +199,6 @@ class VideoTranscriptionService(
         return detected?.takeIf { it.isNotBlank() }
             ?: requested.takeIf { it.isNotBlank() && !it.equals("auto", ignoreCase = true) }
     }
-
-    private data class ResolvedVideoSource(
-        val videoId: String,
-        val videoFile: Path,
-    )
 
     private companion object {
         val supportedFormats = setOf("segments", "srt", "vtt", "plain")

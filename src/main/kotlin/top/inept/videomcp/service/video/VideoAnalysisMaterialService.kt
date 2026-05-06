@@ -10,12 +10,10 @@ import top.inept.videomcp.service.video.model.TranscriptResources
 import top.inept.videomcp.service.video.model.TranscriptSegment
 import top.inept.videomcp.service.video.model.VideoAnalysisFrame
 import top.inept.videomcp.service.video.model.VideoAnalyzeRequest
-import top.inept.videomcp.service.video.model.VideoDownloadRequest
 import top.inept.videomcp.service.video.model.VideoFrameSampling
 import top.inept.videomcp.service.video.model.VideoTranscribeModelInfo
 import top.inept.videomcp.service.video.model.VideoTranscribeRequest
 import top.inept.videomcp.service.video.model.VideoTranscribeResult
-import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -24,7 +22,7 @@ import kotlin.io.path.name
 @Service
 class VideoAnalysisMaterialService(
     private val cacheService: VideoCacheService,
-    private val downloadService: YtDlpVideoDownloadService,
+    private val sourceResolver: VideoSourceResolver,
     private val processingService: FfmpegVideoProcessingService,
     private val transcriptionService: VideoTranscriptionService,
     private val objectMapper: ObjectMapper,
@@ -33,7 +31,7 @@ class VideoAnalysisMaterialService(
         require(request.source.isNotBlank()) { "source must not be blank" }
         val sampling = normalizeSampling(request.frameSampling)
 
-        val source = resolveVideoSource(request.source)
+        val source = sourceResolver.resolve(request.source)
         val probe = processingService.probe(source.videoFile)
         val duration = probe.format?.durationSeconds
         val warnings = mutableListOf<String>()
@@ -115,38 +113,6 @@ class VideoAnalysisMaterialService(
             resources = resources,
             warnings = warnings
         )
-    }
-
-    private fun resolveVideoSource(source: String): ResolvedVideoSource {
-        return if (source.startsWith("http://", ignoreCase = true) || source.startsWith(
-                "https://",
-                ignoreCase = true
-            )
-        ) {
-            val download = downloadService.download(VideoDownloadRequest(sourceUrl = source))
-            ResolvedVideoSource(
-                videoId = download.cacheKey,
-                videoFile = download.video.path
-            )
-        } else {
-            val path = pathFromSource(source)
-            require(Files.isRegularFile(path)) {
-                "source must be an existing local file, file URI, or HTTP(S) URL: $source"
-            }
-            ResolvedVideoSource(
-                videoId = cacheService.cacheKeyForPath(path),
-                videoFile = path
-            )
-        }
-    }
-
-    private fun pathFromSource(source: String): Path {
-        val path = if (source.startsWith("file:", ignoreCase = true)) {
-            Path.of(URI.create(source))
-        } else {
-            Path.of(source)
-        }
-        return path.toAbsolutePath().normalize()
     }
 
     private fun normalizeSampling(sampling: VideoFrameSampling): VideoFrameSampling {
@@ -278,11 +244,6 @@ class VideoAnalysisMaterialService(
     private fun Double.toSafeToken(): String {
         return toString().replace('.', '_').replace('-', '_')
     }
-
-    private data class ResolvedVideoSource(
-        val videoId: String,
-        val videoFile: Path,
-    )
 
     private data class CachedTranscriptPayload(
         val language: String? = null,

@@ -25,13 +25,6 @@ import top.inept.videomcp.service.video.model.VideoEvidence
 import top.inept.videomcp.service.video.model.VideoTimelineItem
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import java.util.Base64
-import kotlin.io.path.extension
-
-internal fun analysisResourcesWithServerOverrides(
-    modelResources: Map<String, String>,
-    serverResources: Map<String, String>,
-): Map<String, String> = modelResources + serverResources
 
 @Service
 class VideoAnalysisService(
@@ -298,17 +291,6 @@ class VideoAnalysisService(
         return withResource
     }
 
-    private fun dataUrl(path: java.nio.file.Path): String {
-        val mimeType = when (path.extension.lowercase()) {
-            "jpg", "jpeg" -> "image/jpeg"
-            "png" -> "image/png"
-            "webp" -> "image/webp"
-            else -> "application/octet-stream"
-        }
-        val encoded = Base64.getEncoder().encodeToString(Files.readAllBytes(path))
-        return "data:$mimeType;base64,$encoded"
-    }
-
     private fun detailFor(depth: String): ResponseInputImage.Detail {
         return when (depth) {
             "fast" -> ResponseInputImage.Detail.LOW
@@ -347,33 +329,6 @@ class VideoAnalysisService(
                 item.copy(asset = item.asset?.takeIf { it.isNotBlank() })
             }
         )
-    }
-
-    private fun describeThrowable(cause: Throwable): String {
-        val parts = mutableListOf<String>()
-        readableExceptionValue(cause, "statusCode")?.let { parts.add("statusCode=$it") }
-        readableExceptionValue(cause, "status")?.let { parts.add("status=$it") }
-        readableExceptionValue(cause, "code")?.let { parts.add("code=$it") }
-        readableExceptionValue(cause, "requestId")?.let { parts.add("requestId=$it") }
-        readableExceptionValue(cause, "body")?.let { parts.add("body=${it.take(2000)}") }
-        val message = cause.message?.takeIf { it.isNotBlank() }
-        if (message != null) {
-            parts.add("message=$message")
-        }
-        if (parts.isEmpty()) {
-            parts.add("exception=${cause::class.qualifiedName ?: cause::class.simpleName}")
-        }
-        return parts.joinToString("; ")
-    }
-
-    private fun readableExceptionValue(cause: Throwable, methodName: String): String? {
-        return runCatching {
-            val method = cause.javaClass.methods.firstOrNull { method ->
-                method.name == methodName && method.parameterCount == 0
-            } ?: return null
-            val value = method.invoke(cause) ?: return null
-            value.toString().takeIf { it.isNotBlank() && it != "Optional.empty" }
-        }.getOrNull()
     }
 
     private companion object {

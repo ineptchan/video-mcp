@@ -9,5 +9,7 @@ data class VideoTranscriptionProperties(
     data class Whisper(
         val baseUrl: String = "http://192.168.2.3:3002",
         val trustLocalhostCertificates: Boolean = false,
+        val connectTimeoutSeconds: Long = 10,
+        val readTimeoutSeconds: Long = 600,
     )
 }

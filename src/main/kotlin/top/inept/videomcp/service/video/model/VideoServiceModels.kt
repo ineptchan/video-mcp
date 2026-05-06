@@ -157,6 +157,58 @@ data class VideoTranscribeModelInfo(
     val endpoint: String,
 )
 
+data class VideoHealthCheckRequest(
+    val probeRemote: Boolean = false,
+)
+
+data class VideoHealthCheckResult(
+    val status: String,
+    val checks: List<VideoHealthCheckItem>,
+    val summary: VideoHealthCheckSummary,
+)
+
+data class VideoHealthCheckItem(
+    val name: String,
+    val status: String,
+    val message: String,
+    val details: Map<String, String> = emptyMap(),
+)
+
+data class VideoHealthCheckSummary(
+    val ok: Int,
+    val warning: Int,
+    val error: Int,
+)
+
+data class VideoAsyncTaskSnapshot(
+    val taskId: String,
+    val type: String,
+    val status: String,
+    val createdAt: String,
+    val startedAt: String? = null,
+    val completedAt: String? = null,
+    val cancelRequested: Boolean = false,
+    val request: Map<String, Any?> = emptyMap(),
+    val result: Any? = null,
+    val error: String? = null,
+)
+
+data class VideoAsyncTaskSubmitResult(
+    val task: VideoAsyncTaskSnapshot,
+)
+
+data class VideoAsyncTaskListResult(
+    val count: Int,
+    val tasks: List<VideoAsyncTaskSnapshot>,
+)
+
+data class VideoAsyncTaskCancelResult(
+    val taskId: String,
+    val status: String,
+    val cancelRequested: Boolean,
+    val message: String,
+)
+
 data class VideoAnalyzeClipRequest(
     val source: String,
     val startSec: Double,

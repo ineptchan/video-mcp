@@ -63,6 +63,8 @@ video:
     whisper:
       base-url: ${WHISPER_SERVER_BASE_URL:http://192.168.2.3:3002}
       trust-localhost-certificates: ${WHISPER_SERVER_TRUST_LOCALHOST_CERTIFICATES:false}
+      connect-timeout-seconds: ${WHISPER_SERVER_CONNECT_TIMEOUT_SECONDS:10}
+      read-timeout-seconds: ${WHISPER_SERVER_READ_TIMEOUT_SECONDS:600}
   analysis:
     openai:
       base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
