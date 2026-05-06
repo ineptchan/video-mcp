@@ -1,0 +1,46 @@
+spring:
+  application:
+    name: video-mcp
+
+  datasource:
+    url: ${PGSQL_URL:jdbc:postgresql://localhost:5432/video_mcp}
+    username: ${PGSQL_USERNAME:video_mcp}
+    password: ${PGSQL_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: ${JPA_DDL_AUTO:update}
+    properties:
+      hibernate:
+        format_sql: ${HIBERNATE_FORMAT_SQL:false}
+    show-sql: ${JPA_SHOW_SQL:false}
+
+  ai:
+    mcp:
+      server:
+        protocol: STREAMABLE
+        name: video-mcp
+        version: 0.1.0
+        type: SYNC
+        instructions: "This MCP server exposes safe read-only development tools."
+        streamable-http:
+          mcp-endpoint: /mcp
+        annotation-scanner:
+          enabled: true
+        capabilities:
+          tool: true
+          resource: true
+          prompt: true
+
+  http:
+    clients:
+      connect-timeout: 2s
+      read-timeout: 5s
+      redirects: dont-follow
+    serviceclient:
+      bilibili:
+        base-url: "https://api.bilibili.com"
+        connect-timeout: 2s
+        read-timeout: 5s
