@@ -124,6 +124,7 @@ class VideoCacheService {
             "transcript.txt",
             "transcript.srt",
             "transcript.vtt",
+            "analysis.json",
         )
         val downloadedVideoComparator: Comparator<CachedVideoFile> = compareBy<CachedVideoFile> {
             if (it.fileName.substringBeforeLast('.', "") == "video") {
@@ -137,8 +138,8 @@ class VideoCacheService {
             val extension = name.substringAfterLast('.', "").lowercase()
             val stem = name.substringBeforeLast('.', "")
             return extension in videoExtensions &&
-                stem != "video.info" &&
-                !stem.startsWith("clip-")
+                    stem != "video.info" &&
+                    !stem.startsWith("clip-")
         }
 
         fun Path.toCachedVideoFile(cacheKey: String): CachedVideoFile {
@@ -152,10 +153,10 @@ class VideoCacheService {
 
         fun isAllowedResourceFile(fileName: String): Boolean {
             return fileName in allowedResourceFiles ||
-                fileName.matches(Regex("""clip-[A-Za-z0-9._-]+-transcript\.(json|txt|srt|vtt)""")) ||
-                fileName.matches(Regex("""clip-[A-Za-z0-9._-]+\.mp4""")) ||
-                fileName.matches(Regex("""frame-[A-Za-z0-9._-]+\.jpg""")) ||
-                fileName.matches(Regex("""frames-[A-Za-z0-9._-]+\.json"""))
+                    fileName.matches(Regex("""clip-[A-Za-z0-9._-]+-transcript\.(json|txt|srt|vtt)""")) ||
+                    fileName.matches(Regex("""clip-[A-Za-z0-9._-]+\.mp4""")) ||
+                    fileName.matches(Regex("""frame-[A-Za-z0-9._-]+\.jpg""")) ||
+                    fileName.matches(Regex("""frames-[A-Za-z0-9._-]+\.json"""))
         }
     }
 }

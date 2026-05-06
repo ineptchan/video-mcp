@@ -129,6 +129,44 @@ class BilibiliVideoResource {
                   ]
                 },
                 {
+                  "name": "bilibili_video_analyze",
+                  "description": "Analyze a whole Bilibili video by passing a Bilibili URL, aid, or bvid through yt-dlp, Whisper, keyframe sampling, and the OpenAI Responses API.",
+                  "requiredParams": [],
+                  "optionalParams": ["url", "aid", "bvid", "analysisDepth", "focus", "frameSamplingStrategy", "frameIntervalSec", "maxFrames", "modelProfile", "language"],
+                  "validation": [
+                    "Either url, aid, or bvid must be provided.",
+                    "url must be a Bilibili video page URL whose path starts with /video/.",
+                    "bvid must look like BV1Sx421S7TV.",
+                    "aid must contain only digits.",
+                    "analysisDepth should be fast, balanced, or deep.",
+                    "focus is a comma-separated list such as summary,ocr,qa_ready.",
+                    "frameSamplingStrategy should be scene_change, fixed_interval, or hybrid.",
+                    "maxFrames should be in the 1..240 range."
+                  ],
+                  "pipeline": [
+                    "If url is provided, yt-dlp downloads it directly.",
+                    "If bvid is provided, the tool builds https://www.bilibili.com/video/{bvid}/.",
+                    "If aid is provided, the tool builds https://www.bilibili.com/video/av{aid}/.",
+                    "Whisper transcribes the full video when audio is available.",
+                    "ffmpeg samples keyframes across the video.",
+                    "The official OpenAI Java SDK calls POST /v1/responses with transcript plus keyframes; chat/completions is not used."
+                  ],
+                  "returns": {
+                    "videoId": "Stable cache id for the Bilibili source URL.",
+                    "summary": "Whole-video summary.",
+                    "chapters": "Timestamped chapter summaries.",
+                    "timeline": "Structured timestamped transcript/OCR/visual/events entries.",
+                    "evidence": "Timestamped evidence with transcript, OCR, frame, or visual_reasoning kind.",
+                    "resources": "video:// resource URIs for analysis, transcripts, keyframes, and keyframe index.",
+                    "warnings": "Non-fatal limitations.",
+                    "modelInfo": "Responses API model, endpoint, frame count, and ASR adapter information."
+                  },
+                  "notes": [
+                    "This is not read-only on local disk because it writes cache, transcript, frame, and analysis files, but it is non-destructive.",
+                    "The Bilibili wrapper reuses the same analysis implementation as video_analyze after canonicalizing the source URL."
+                  ]
+                },
+                {
                   "name": "bilibili_video_analyze_clip",
                   "description": "Analyze a specific time range of a Bilibili video by passing a Bilibili URL, aid, or bvid through yt-dlp, ffmpeg, Whisper, keyframe extraction, and the OpenAI Responses API.",
                   "requiredParams": ["startSec", "endSec"],

@@ -169,6 +169,66 @@ data class VideoAnalyzeClipRequest(
     val language: String = "auto",
 )
 
+data class VideoAnalyzeRequest(
+    val source: String,
+    val analysisDepth: String = "balanced",
+    val focus: List<String> = listOf("summary", "ocr", "qa_ready"),
+    val frameSampling: VideoFrameSampling = VideoFrameSampling(),
+    val modelProfile: String = "default",
+    val language: String = "auto",
+)
+
+data class VideoFrameSampling(
+    val strategy: String = "hybrid",
+    val intervalSec: Double = 5.0,
+    val maxFrames: Int = 120,
+)
+
+data class VideoAnalyzeResult(
+    val videoId: String,
+    val summary: String,
+    val chapters: List<VideoChapter>,
+    val timeline: List<VideoTimelineItem>,
+    val evidence: List<VideoEvidence>,
+    val resources: Map<String, String>,
+    val warnings: List<String> = emptyList(),
+    val modelInfo: VideoAnalyzeModelInfo,
+)
+
+data class VideoChapter(
+    val start: Double,
+    val end: Double,
+    val title: String,
+    val summary: String,
+)
+
+data class VideoTimelineItem(
+    val start: Double,
+    val end: Double,
+    val transcript: String? = null,
+    val ocr: List<String> = emptyList(),
+    val visual: String,
+    val events: List<String> = emptyList(),
+    val confidence: Double,
+    val assets: Map<String, String> = emptyMap(),
+)
+
+data class VideoEvidence(
+    val start: Double,
+    val end: Double,
+    val kind: String,
+    val text: String,
+    val asset: String? = null,
+)
+
+data class VideoAnalyzeModelInfo(
+    val api: String,
+    val model: String,
+    val frameCount: Int,
+    val asr: String? = null,
+    val endpoint: String,
+)
+
 data class VideoAnalyzeClipResult(
     val videoId: String,
     val clip: VideoClipRange,
@@ -223,6 +283,22 @@ data class PreparedVideoClipMaterial(
     val frames: List<VideoClipFrame>,
     val resources: Map<String, String>,
     val warnings: List<String> = emptyList(),
+)
+
+data class PreparedVideoAnalysisMaterial(
+    val videoId: String,
+    val videoFile: Path,
+    val durationSeconds: Double?,
+    val transcript: VideoTranscribeResult?,
+    val frames: List<VideoAnalysisFrame>,
+    val resources: Map<String, String>,
+    val warnings: List<String> = emptyList(),
+)
+
+data class VideoAnalysisFrame(
+    val time: Double,
+    val uri: String,
+    val path: Path,
 )
 
 data class VideoClipFrame(

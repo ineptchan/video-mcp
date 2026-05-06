@@ -10,7 +10,10 @@ import top.inept.videomcp.clients.bilibili.response.VideoViewResponse
 import top.inept.videomcp.common.BilibiliResponse
 import top.inept.videomcp.resources.video.VideoProcessingToolsResource
 import top.inept.videomcp.service.video.TranscriptFormatter
+import top.inept.videomcp.service.video.VideoAnalysisService
+import top.inept.videomcp.service.video.VideoClipAnalysisService
 import top.inept.videomcp.service.video.VideoCacheService
+import top.inept.videomcp.service.video.analysisResourcesWithServerOverrides
 import top.inept.videomcp.service.video.model.TranscriptSegment
 import java.nio.file.Files
 import java.util.Base64
@@ -218,26 +221,34 @@ class VideoMcpApplicationTests {
         val cacheKey = uniqueCacheKey("resource-read-test")
         val directory = videoCacheService.cacheDirectory(cacheKey)
         val transcript = directory.resolve("clip-8_0-10_0-transcript.txt")
+        val analysis = directory.resolve("analysis.json")
         val frame = directory.resolve("frame-9_0.jpg")
 
         try {
             Files.writeString(transcript, "hello clip")
+            Files.writeString(analysis, """{"summary":"ok"}""")
             Files.write(frame, byteArrayOf(1, 2, 3))
 
             val transcriptContent =
                 videoProcessingToolsResource.videoCacheAsset(cacheKey, transcript.fileName.toString())
                     .contents()
                     .single() as McpSchema.TextResourceContents
+            val analysisContent = videoProcessingToolsResource.videoCacheAsset(cacheKey, analysis.fileName.toString())
+                .contents()
+                .single() as McpSchema.TextResourceContents
             val frameContent = videoProcessingToolsResource.videoCacheAsset(cacheKey, frame.fileName.toString())
                 .contents()
                 .single() as McpSchema.BlobResourceContents
 
             assertEquals("text/plain", transcriptContent.mimeType())
             assertEquals("hello clip", transcriptContent.text())
+            assertEquals("application/json", analysisContent.mimeType())
+            assertTrue(analysisContent.text().contains("summary"))
             assertEquals("image/jpeg", frameContent.mimeType())
             assertEquals(Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3)), frameContent.blob())
         } finally {
             deleteIfExists(transcript)
+            deleteIfExists(analysis)
             deleteIfExists(frame)
             deleteIfExists(directory)
         }
@@ -278,6 +289,66 @@ class VideoMcpApplicationTests {
         } finally {
             deleteIfExists(clip)
             deleteIfExists(directory)
+        }
+    }
+
+    @Test
+    fun responsesJsonSchemasRequireEveryDeclaredProperty() {
+        assertStrictSchemaRequiredFields(
+            VideoAnalysisService::class.java,
+            "videoAnalyzeJsonSchema"
+        )
+        assertStrictSchemaRequiredFields(
+            VideoClipAnalysisService::class.java,
+            "videoAnalyzeClipJsonSchema"
+        )
+    }
+
+    @Test
+    fun analysisResourceMergeKeepsServerGeneratedUrisAuthoritative() {
+        val merged = analysisResourcesWithServerOverrides(
+            modelResources = mapOf(
+                "analysis" to "video://model/analysis.json",
+                "keyframe" to "video://model/frame.jpg",
+                "extra" to "video://model/extra.json"
+            ),
+            serverResources = mapOf(
+                "analysis" to "video://server/analysis.json",
+                "keyframe" to "video://server/frame.jpg"
+            )
+        )
+
+        assertEquals("video://server/analysis.json", merged["analysis"])
+        assertEquals("video://server/frame.jpg", merged["keyframe"])
+        assertEquals("video://model/extra.json", merged["extra"])
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun assertStrictSchemaRequiredFields(owner: Class<*>, methodName: String) {
+        val companion = owner.declaredClasses.first { it.simpleName == "Companion" }
+        val instance = owner.getDeclaredField("Companion").apply { isAccessible = true }.get(null)
+        val method = companion.methods.firstOrNull { it.name == methodName && it.parameterCount == 0 }
+            ?: companion.declaredMethods.first { it.name == methodName && it.parameterCount == 0 }
+        method.isAccessible = true
+        val schema = method.invoke(instance) as Map<String, Any?>
+
+        assertSchemaRequiredFields(schema)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun assertSchemaRequiredFields(schema: Map<String, Any?>) {
+        val properties = (schema["properties"] as? Map<String, Any?>) ?: return
+        val required = schema["required"] as? List<String>
+        assertEquals(properties.keys.toSet(), required.orEmpty().toSet())
+
+        properties.values.forEach { value ->
+            if (value is Map<*, *>) {
+                assertSchemaRequiredFields(value as Map<String, Any?>)
+                val items = value["items"]
+                if (items is Map<*, *>) {
+                    assertSchemaRequiredFields(items as Map<String, Any?>)
+                }
+            }
         }
     }
 

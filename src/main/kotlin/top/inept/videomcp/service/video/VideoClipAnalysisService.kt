@@ -78,7 +78,7 @@ class VideoClipAnalysisService(
         return sanitizedResult.copy(
             videoId = material.videoId,
             clip = material.clip,
-            resources = material.resources + sanitizedResult.resources,
+            resources = analysisResourcesWithServerOverrides(sanitizedResult.resources, material.resources),
             warnings = material.warnings + sanitizedResult.warnings,
             modelInfo = sanitizedResult.modelInfo.copy(
                 api = "responses",

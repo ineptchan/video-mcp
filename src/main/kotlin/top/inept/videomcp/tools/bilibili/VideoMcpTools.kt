@@ -13,10 +13,14 @@ import top.inept.videomcp.common.BilibiliResponse
 import top.inept.videomcp.exception.client.BilibiliApiException
 import top.inept.videomcp.exception.client.BilibiliRequestValidationException
 import top.inept.videomcp.extensions.dataOrThrow
+import top.inept.videomcp.service.video.VideoAnalysisService
 import top.inept.videomcp.service.video.VideoClipAnalysisService
 import top.inept.videomcp.service.video.VideoTranscriptionService
+import top.inept.videomcp.service.video.model.VideoAnalyzeRequest
+import top.inept.videomcp.service.video.model.VideoAnalyzeResult
 import top.inept.videomcp.service.video.model.VideoAnalyzeClipRequest
 import top.inept.videomcp.service.video.model.VideoAnalyzeClipResult
+import top.inept.videomcp.service.video.model.VideoFrameSampling
 import top.inept.videomcp.service.video.model.VideoTranscribeRequest
 import top.inept.videomcp.service.video.model.VideoTranscribeResult
 import top.inept.videomcp.validation.bilibili.AtLeastOneBilibiliVideoSource
@@ -28,6 +32,7 @@ import java.net.URI
 class VideoMcpTools(
     private val videoClient: VideoClient,
     private val transcriptionService: VideoTranscriptionService,
+    private val analysisService: VideoAnalysisService,
     private val clipAnalysisService: VideoClipAnalysisService,
 ) {
     @AtLeastOneVideoId
@@ -275,6 +280,110 @@ class VideoMcpTools(
     }
 
     @McpTool(
+        name = "bilibili_video_analyze",
+        annotations = McpTool.McpAnnotations(
+            readOnlyHint = false,
+            destructiveHint = false,
+            idempotentHint = true,
+            openWorldHint = true
+        ),
+        description = """
+            Analyze a whole Bilibili video using the OpenAI Responses API, not chat/completions.
+            Provide exactly one preferred source form when possible: url, aid, or bvid.
+            If url is provided it is used directly. Otherwise this tool builds a canonical Bilibili video URL from bvid or aid.
+
+            Parameters:
+            - url: Optional Bilibili video page URL, for example https://www.bilibili.com/video/BV1Sx421S7TV/.
+            - aid: Optional Bilibili AV id, for example 13502509.
+            - bvid: Optional Bilibili BV id, for example BV1Sx421S7TV.
+            - analysisDepth: Optional. fast, balanced, or deep. Defaults to balanced.
+            - focus: Optional comma-separated focus values: summary, ui, code, slides, charts, ocr, objects, actions, technical_details, qa_ready.
+            - frameSamplingStrategy: Optional. scene_change, fixed_interval, or hybrid. Defaults to hybrid.
+            - frameIntervalSec: Optional. Sampling interval in seconds. Defaults to 5.
+            - maxFrames: Optional. 1..240. Defaults to 120.
+            - modelProfile: Optional server-side profile label. Defaults to default.
+            - language: Optional ASR language code. Defaults to auto.
+
+            Pipeline:
+            - yt-dlp downloads the Bilibili video into data/video-cache.
+            - Whisper transcribes the full video when audio is available.
+            - ffmpeg samples keyframes across the video.
+            - The official OpenAI Java SDK calls POST /v1/responses with transcript plus keyframes.
+
+            Returns:
+            - videoId, summary, chapters, timeline, evidence, resources, warnings, and modelInfo.
+            - modelInfo.api is responses.
+        """
+    )
+    fun analyzeBilibiliVideo(
+        @McpToolParam(
+            description = "Bilibili video page URL, for example https://www.bilibili.com/video/BV1Sx421S7TV/.",
+            required = false
+        )
+        url: String?,
+        @McpToolParam(
+            description = "Bilibili AV id, for example 13502509. Used when url is not provided.",
+            required = false
+        )
+        aid: String?,
+        @McpToolParam(
+            description = "Bilibili BV id, for example BV1Sx421S7TV. Used when url is not provided.",
+            required = false
+        )
+        bvid: String?,
+        @McpToolParam(
+            description = "Analysis depth: fast, balanced, or deep.",
+            required = false
+        )
+        analysisDepth: String?,
+        @McpToolParam(
+            description = "Comma-separated focus values: summary, ui, code, slides, charts, ocr, objects, actions, technical_details, qa_ready.",
+            required = false
+        )
+        focus: String?,
+        @McpToolParam(
+            description = "Frame sampling strategy: scene_change, fixed_interval, or hybrid.",
+            required = false
+        )
+        frameSamplingStrategy: String?,
+        @McpToolParam(
+            description = "Frame sampling interval in seconds.",
+            required = false
+        )
+        frameIntervalSec: Double?,
+        @McpToolParam(
+            description = "Maximum sampled keyframes to send to Responses API. Range: 1..240.",
+            required = false
+        )
+        maxFrames: Int?,
+        @McpToolParam(
+            description = "Server-side model profile label, such as default or cloud-premium.",
+            required = false
+        )
+        modelProfile: String?,
+        @McpToolParam(
+            description = "Optional ASR language code, such as zh, en, ja. Use auto when unknown.",
+            required = false
+        )
+        language: String?,
+    ): VideoAnalyzeResult {
+        return analysisService.analyze(
+            VideoAnalyzeRequest(
+                source = bilibiliSourceUrl(url = url, aid = aid, bvid = bvid),
+                analysisDepth = analysisDepth?.ifBlank { "balanced" } ?: "balanced",
+                focus = parseAnalyzeFocus(focus),
+                frameSampling = VideoFrameSampling(
+                    strategy = frameSamplingStrategy?.ifBlank { "hybrid" } ?: "hybrid",
+                    intervalSec = frameIntervalSec ?: 5.0,
+                    maxFrames = maxFrames ?: 120
+                ),
+                modelProfile = modelProfile?.ifBlank { "default" } ?: "default",
+                language = language?.ifBlank { "auto" } ?: "auto"
+            )
+        )
+    }
+
+    @McpTool(
         name = "bilibili_video_analyze_clip",
         annotations = McpTool.McpAnnotations(
             readOnlyHint = false,
@@ -359,7 +468,7 @@ class VideoMcpTools(
         )
         maxFrames: Int?,
         @McpToolParam(
-            description = "Reuse cached transcript/keyframe analysis when available. Defaults to true.",
+            description = "Reserved for future cache reuse. Defaults to true.",
             required = false
         )
         useCachedAnalysis: Boolean?,
@@ -435,6 +544,14 @@ class VideoMcpTools(
             ?: listOf("summary", "ocr", "visual_details", "actions")
     }
 
+    private fun parseAnalyzeFocus(focus: String?): List<String> {
+        return focus
+            ?.split(',')
+            ?.mapNotNull { it.trim().takeIf(String::isNotBlank) }
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOf("summary", "ocr", "qa_ready")
+    }
+
     private fun bilibiliSourceUrl(url: String?, aid: String?, bvid: String?): String {
         val explicitUrl = url?.takeIf { it.isNotBlank() }
         if (explicitUrl != null) {
@@ -467,8 +584,8 @@ class VideoMcpTools(
         val uri = runCatching { URI.create(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false
         return uri.scheme in setOf("http", "https") &&
-            (host == "www.bilibili.com" || host.endsWith(".bilibili.com")) &&
-            uri.path.orEmpty().startsWith("/video/")
+                (host == "www.bilibili.com" || host.endsWith(".bilibili.com")) &&
+                uri.path.orEmpty().startsWith("/video/")
     }
 
     private fun normalizeBilibiliVideoUrl(url: String): String {

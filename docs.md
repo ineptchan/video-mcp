@@ -159,46 +159,33 @@ get_video_asset
         "default": "balanced"
       },
       "focus": {
-        "type": "array",
-        "items": {
-          "type": "string",
-          "enum": [
-            "summary",
-            "ui",
-            "code",
-            "slides",
-            "charts",
-            "ocr",
-            "objects",
-            "actions",
-            "technical_details",
-            "qa_ready"
-          ]
-        },
-        "default": ["summary", "ocr", "qa_ready"]
+        "type": "string",
+        "description": "Comma-separated focus values: summary, ui, code, slides, charts, ocr, objects, actions, technical_details, qa_ready.",
+        "default": "summary,ocr,qa_ready"
       },
-      "frameSampling": {
-        "type": "object",
-        "properties": {
-          "strategy": {
-            "type": "string",
-            "enum": ["scene_change", "fixed_interval", "hybrid"],
-            "default": "hybrid"
-          },
-          "intervalSec": {
-            "type": "number",
-            "default": 5
-          },
-          "maxFrames": {
-            "type": "integer",
-            "default": 120
-          }
-        }
+      "frameSamplingStrategy": {
+        "type": "string",
+        "enum": ["scene_change", "fixed_interval", "hybrid"],
+        "default": "hybrid"
+      },
+      "frameIntervalSec": {
+        "type": "number",
+        "default": 5
+      },
+      "maxFrames": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 240,
+        "default": 120
       },
       "modelProfile": {
         "type": "string",
         "description": "Server-side model profile, such as local-fast, local-vlm, cloud-premium.",
         "default": "default"
+      },
+      "language": {
+        "type": "string",
+        "default": "auto"
       }
     },
     "required": ["source"],
@@ -237,8 +224,12 @@ get_video_asset
   ],
   "resources": {
     "fullTranscript": "video://vid_abc123/transcript.json",
+    "transcriptText": "video://vid_abc123/transcript.txt",
+    "transcriptSrt": "video://vid_abc123/transcript.srt",
+    "transcriptVtt": "video://vid_abc123/transcript.vtt",
+    "keyframe": "video://vid_abc123/frame-0_0.jpg",
     "keyframes": "video://vid_abc123/frames/index.json",
-    "ocr": "video://vid_abc123/ocr.json"
+    "analysis": "video://vid_abc123/analysis.json"
   }
 }
 ```
@@ -271,12 +262,9 @@ get_video_asset
         "default": "balanced"
       },
       "focus": {
-        "type": "array",
-        "items": {
-          "type": "string",
-          "enum": ["summary", "ui", "code", "slides", "ocr", "visual_details", "actions", "errors"]
-        },
-        "default": ["summary", "ocr", "visual_details", "actions"]
+        "type": "string",
+        "description": "Comma-separated focus values: summary, ui, code, slides, ocr, visual_details, actions, errors.",
+        "default": "summary,ocr,visual_details,actions"
       },
       "maxFrames": {
         "type": "integer",
@@ -383,6 +371,8 @@ get_video_asset
 }
 ```
 
+实现说明：当前 `scene_change` / `hybrid` / `fixed_interval` 都先按固定间隔抽样；`frameSamplingStrategy` 作为请求契约和后续扩展点保留。模型调用走官方 OpenAI Java SDK 的 Responses API，结果会额外写入 `video://{videoId}/analysis.json`。
+
 这个 tool 很重要，因为 Agent 经常会说：
 
 > “看看 12:30 到 14:00 这段 UI 是怎么操作的。”
@@ -480,6 +470,75 @@ fun analyzeClip(request: VideoAnalyzeClipRequest): VideoAnalyzeClipResult {
 ```
 
 注意：图片输入可以直接交给 Responses API，但 MCP tool 输出里仍建议只返回 `video://...` resource URI，不要把 base64 图片塞回 tool result。
+
+#### Bilibili 便捷接口：`bilibili_video_analyze`
+
+用途：分析完整 Bilibili 视频。它不是另一套分析管线，而是 Bilibili 专用的 source adapter：先把 `url` / `aid` / `bvid` 规范化成 Bilibili 视频 URL，再复用 `video_analyze` 的转录、抽帧和 Responses API 分析实现。
+
+```json
+{
+  "name": "bilibili_video_analyze",
+  "description": "Analyze a whole Bilibili video with transcript, sampled keyframes, chapters, timeline, evidence, and the OpenAI Responses API.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "description": "Optional Bilibili video page URL, for example https://www.bilibili.com/video/BV1Sx421S7TV/."
+      },
+      "aid": {
+        "type": "string",
+        "description": "Optional Bilibili AV id. Used when url is not provided."
+      },
+      "bvid": {
+        "type": "string",
+        "description": "Optional Bilibili BV id. Used when url is not provided."
+      },
+      "analysisDepth": {
+        "type": "string",
+        "enum": ["fast", "balanced", "deep"],
+        "default": "balanced"
+      },
+      "focus": {
+        "type": "string",
+        "description": "Comma-separated focus values: summary, ui, code, slides, charts, ocr, objects, actions, technical_details, qa_ready."
+      },
+      "frameSamplingStrategy": {
+        "type": "string",
+        "enum": ["scene_change", "fixed_interval", "hybrid"],
+        "default": "hybrid"
+      },
+      "frameIntervalSec": {
+        "type": "number",
+        "default": 5
+      },
+      "maxFrames": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 240,
+        "default": 120
+      },
+      "modelProfile": {
+        "type": "string",
+        "default": "default"
+      },
+      "language": {
+        "type": "string",
+        "default": "auto"
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "outputSchema": "Same as video_analyze"
+}
+```
+
+校验策略：
+
+1. `url` / `aid` / `bvid` 至少提供一个；优先使用 `url`，其次 `bvid`，最后 `aid`。
+2. `url` 必须是 Bilibili `/video/` 页面；`bvid` 必须形如 `BV1Sx421S7TV`；`aid` 只允许数字。
+3. 模型调用仍然必须走 `POST /v1/responses`，不走 chat/completions。
 
 #### Bilibili 便捷接口：`bilibili_video_analyze_clip`
 
@@ -715,6 +774,7 @@ fun analyzeClip(request: VideoAnalyzeClipRequest): VideoAnalyzeClipResult {
 | `video_transcribe`             |  必须 | 快速转录                       |
 | `video_analyze`                |  必须 | 全量多模态分析                    |
 | `video_analyze_clip`           |  必须 | 分析片段                       |
+| `bilibili_video_analyze`       |  推荐 | Bilibili URL/BV/AV 全量分析便捷入口 |
 | `bilibili_video_analyze_clip`  |  推荐 | Bilibili URL/BV/AV 片段分析便捷入口 |
 | `video_ask`                    |  必须 | 对已分析视频问答                   |
 | `video_compare`                |  推荐 | 多视频对比                      |

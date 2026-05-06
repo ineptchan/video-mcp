@@ -69,6 +69,45 @@ class VideoProcessingToolsResource(
                   ]
                 },
                 {
+                  "name": "video_analyze",
+                  "description": "Analyze a whole video with transcript, sampled keyframes, chapters, timeline, evidence, and OpenAI Responses API visual reasoning.",
+                  "requiredParams": ["source"],
+                  "optionalParams": ["analysisDepth", "focus", "frameSamplingStrategy", "frameIntervalSec", "maxFrames", "modelProfile", "language"],
+                  "params": {
+                    "source": "Video URL, local file path, or file:// URI.",
+                    "analysisDepth": "fast, balanced, or deep. Defaults to balanced.",
+                    "focus": "Comma-separated values: summary, ui, code, slides, charts, ocr, objects, actions, technical_details, qa_ready.",
+                    "frameSamplingStrategy": "scene_change, fixed_interval, or hybrid. Defaults to hybrid.",
+                    "frameIntervalSec": "Frame sampling interval in seconds. Defaults to 5.",
+                    "maxFrames": "Maximum sampled keyframes sent to Responses API. Range: 1..240, default 120.",
+                    "modelProfile": "Server-side model profile label. Defaults to default.",
+                    "language": "Optional ASR language code. Defaults to auto."
+                  },
+                  "pipeline": [
+                    "Resolve HTTP(S) sources with yt-dlp or local sources directly.",
+                    "Probe media with ffprobe.",
+                    "Transcribe the full video when audio is available.",
+                    "Sample keyframes across the video.",
+                    "Call POST /v1/responses through the official OpenAI Java SDK, not chat/completions.",
+                    "Return structured summary, chapters, timeline, evidence, and video:// resource URIs."
+                  ],
+                  "returns": {
+                    "videoId": "Stable cache id for the source.",
+                    "summary": "Whole-video summary.",
+                    "chapters": "Timestamped chapter summaries.",
+                    "timeline": "Timestamped visual/transcript events.",
+                    "evidence": "Transcript, frame, OCR, or visual_reasoning evidence.",
+                    "resources": "analysis, fullTranscript, transcriptText, transcriptSrt, transcriptVtt, keyframe, and keyframes video:// assets.",
+                    "warnings": "Non-fatal limitations or partial processing failures.",
+                    "modelInfo": "api=responses, configured model, frame count, ASR adapter, and endpoint."
+                  },
+                  "errors": [
+                    "Missing OpenAI settings: OPENAI_API_KEY and OPENAI_MODEL must be configured.",
+                    "Invalid analysisDepth, focus, or frameSampling values are returned as validation errors.",
+                    "yt-dlp, ffprobe, ffmpeg, Whisper, or Responses API failures include stage-specific details."
+                  ]
+                },
+                {
                   "name": "video_analyze_clip",
                   "description": "Analyze one time range with transcript, keyframes, and OpenAI Responses API visual reasoning.",
                   "requiredParams": ["source", "startSec", "endSec"],

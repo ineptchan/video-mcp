@@ -4,10 +4,14 @@ import org.springframework.ai.mcp.annotation.McpTool
 import org.springframework.ai.mcp.annotation.McpToolParam
 import org.springframework.stereotype.Service
 import org.springframework.validation.annotation.Validated
+import top.inept.videomcp.service.video.VideoAnalysisService
 import top.inept.videomcp.service.video.VideoClipAnalysisService
 import top.inept.videomcp.service.video.VideoTranscriptionService
+import top.inept.videomcp.service.video.model.VideoAnalyzeRequest
+import top.inept.videomcp.service.video.model.VideoAnalyzeResult
 import top.inept.videomcp.service.video.model.VideoAnalyzeClipRequest
 import top.inept.videomcp.service.video.model.VideoAnalyzeClipResult
+import top.inept.videomcp.service.video.model.VideoFrameSampling
 import top.inept.videomcp.service.video.model.VideoTranscribeRequest
 import top.inept.videomcp.service.video.model.VideoTranscribeResult
 
@@ -15,6 +19,7 @@ import top.inept.videomcp.service.video.model.VideoTranscribeResult
 @Service
 class VideoProcessingMcpTools(
     private val transcriptionService: VideoTranscriptionService,
+    private val analysisService: VideoAnalysisService,
     private val clipAnalysisService: VideoClipAnalysisService,
 ) {
     @McpTool(
@@ -75,6 +80,93 @@ class VideoProcessingMcpTools(
                 language = language?.ifBlank { "auto" } ?: "auto",
                 diarization = diarization ?: false,
                 format = format?.ifBlank { "segments" } ?: "segments"
+            )
+        )
+    }
+
+    @McpTool(
+        name = "video_analyze",
+        annotations = McpTool.McpAnnotations(
+            readOnlyHint = false,
+            destructiveHint = false,
+            idempotentHint = true,
+            openWorldHint = true
+        ),
+        description = """
+            Analyze a whole video using the OpenAI Responses API, not chat/completions.
+            The server resolves the source, transcribes the video when audio is available,
+            samples keyframes, sends transcript plus images to POST /v1/responses through the official OpenAI Java SDK,
+            and returns structured summary, chapters, timeline, evidence, and video:// resource URIs.
+
+            Parameters:
+            - source: Required. Video URL, local file path, or file:// URI.
+            - analysisDepth: Optional. fast, balanced, or deep. Defaults to balanced.
+            - focus: Optional comma-separated focus values: summary, ui, code, slides, charts, ocr, objects, actions, technical_details, qa_ready.
+            - frameSamplingStrategy: Optional. scene_change, fixed_interval, or hybrid. Defaults to hybrid.
+            - frameIntervalSec: Optional. Sampling interval in seconds. Defaults to 5.
+            - maxFrames: Optional. 1..240. Defaults to 120.
+            - modelProfile: Optional server-side profile label. Defaults to default.
+            - language: Optional ASR language code. Defaults to auto.
+
+            Returns:
+            - videoId, summary, chapters, timeline, evidence, resources, warnings, and modelInfo.
+            - modelInfo.api is responses.
+        """
+    )
+    fun videoAnalyze(
+        @McpToolParam(
+            description = "Video URL, local file path, or file:// URI.",
+            required = true
+        )
+        source: String,
+        @McpToolParam(
+            description = "Analysis depth: fast, balanced, or deep.",
+            required = false
+        )
+        analysisDepth: String?,
+        @McpToolParam(
+            description = "Comma-separated focus values: summary, ui, code, slides, charts, ocr, objects, actions, technical_details, qa_ready.",
+            required = false
+        )
+        focus: String?,
+        @McpToolParam(
+            description = "Frame sampling strategy: scene_change, fixed_interval, or hybrid.",
+            required = false
+        )
+        frameSamplingStrategy: String?,
+        @McpToolParam(
+            description = "Frame sampling interval in seconds.",
+            required = false
+        )
+        frameIntervalSec: Double?,
+        @McpToolParam(
+            description = "Maximum sampled keyframes to send to Responses API. Range: 1..240.",
+            required = false
+        )
+        maxFrames: Int?,
+        @McpToolParam(
+            description = "Server-side model profile label, such as default or cloud-premium.",
+            required = false
+        )
+        modelProfile: String?,
+        @McpToolParam(
+            description = "Optional ASR language code, such as zh, en, ja. Use auto when unknown.",
+            required = false
+        )
+        language: String?,
+    ): VideoAnalyzeResult {
+        return analysisService.analyze(
+            VideoAnalyzeRequest(
+                source = source,
+                analysisDepth = analysisDepth?.ifBlank { "balanced" } ?: "balanced",
+                focus = parseAnalyzeFocus(focus),
+                frameSampling = VideoFrameSampling(
+                    strategy = frameSamplingStrategy?.ifBlank { "hybrid" } ?: "hybrid",
+                    intervalSec = frameIntervalSec ?: 5.0,
+                    maxFrames = maxFrames ?: 120
+                ),
+                modelProfile = modelProfile?.ifBlank { "default" } ?: "default",
+                language = language?.ifBlank { "auto" } ?: "auto"
             )
         )
     }
@@ -146,7 +238,7 @@ class VideoProcessingMcpTools(
         )
         maxFrames: Int?,
         @McpToolParam(
-            description = "Reuse cached transcript/keyframe analysis when available. Defaults to true.",
+            description = "Reserved for future cache reuse. Defaults to true.",
             required = false
         )
         useCachedAnalysis: Boolean?,
@@ -177,5 +269,13 @@ class VideoProcessingMcpTools(
             ?.mapNotNull { it.trim().takeIf(String::isNotBlank) }
             ?.takeIf { it.isNotEmpty() }
             ?: listOf("summary", "ocr", "visual_details", "actions")
+    }
+
+    private fun parseAnalyzeFocus(focus: String?): List<String> {
+        return focus
+            ?.split(',')
+            ?.mapNotNull { it.trim().takeIf(String::isNotBlank) }
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOf("summary", "ocr", "qa_ready")
     }
 }
