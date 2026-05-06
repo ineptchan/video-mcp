@@ -1,6 +1,7 @@
 package top.inept.videomcp.service.video
 
 import org.springframework.stereotype.Service
+import top.inept.videomcp.config.properties.VideoProcessingProperties
 import top.inept.videomcp.exception.process.ExternalCommandException
 import top.inept.videomcp.infrastructure.process.ExternalProcessRunner
 import top.inept.videomcp.service.video.model.VideoDownloadRequest
@@ -14,6 +15,7 @@ import kotlin.io.path.exists
 class YtDlpVideoDownloadService(
     private val cacheService: VideoCacheService,
     private val processRunner: ExternalProcessRunner,
+    private val properties: VideoProcessingProperties,
 ) {
     fun download(request: VideoDownloadRequest): VideoDownloadResult {
         require(request.sourceUrl.isNotBlank()) { "sourceUrl must not be blank" }
@@ -75,7 +77,7 @@ class YtDlpVideoDownloadService(
     ): List<String> {
         val outputTemplate = cacheDirectory.resolve("video.%(ext)s").toString()
         val command = mutableListOf(
-            "yt-dlp",
+            properties.executables.ytDlp,
             "--no-playlist",
             "--restrict-filenames",
             "--windows-filenames",

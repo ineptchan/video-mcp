@@ -13,12 +13,18 @@ import top.inept.videomcp.common.BilibiliResponse
 import top.inept.videomcp.exception.client.BilibiliApiException
 import top.inept.videomcp.exception.client.BilibiliRequestValidationException
 import top.inept.videomcp.extensions.dataOrThrow
+import top.inept.videomcp.service.video.VideoTranscriptionService
+import top.inept.videomcp.service.video.model.VideoTranscribeRequest
+import top.inept.videomcp.service.video.model.VideoTranscribeResult
+import top.inept.videomcp.validation.bilibili.AtLeastOneBilibiliVideoSource
 import top.inept.videomcp.validation.bilibili.AtLeastOneVideoId
+import java.net.URI
 
 @Validated
 @Service
 class VideoMcpTools(
-    private val videoClient: VideoClient
+    private val videoClient: VideoClient,
+    private val transcriptionService: VideoTranscriptionService,
 ) {
     @AtLeastOneVideoId
     @McpTool(
@@ -192,6 +198,78 @@ class VideoMcpTools(
         ).dataOrThrow()
     }
 
+    @AtLeastOneBilibiliVideoSource
+    @McpTool(
+        name = "bilibili_video_transcribe",
+        annotations = McpTool.McpAnnotations(
+            readOnlyHint = false,
+            destructiveHint = false,
+            idempotentHint = true,
+            openWorldHint = true
+        ),
+        description = """
+            Transcribe a Bilibili video using yt-dlp download and the configured hwdsl2/whisper-server.
+            Provide exactly one preferred source form when possible: url, aid, or bvid.
+            If url is provided it is used directly. Otherwise this tool builds a canonical Bilibili video URL from bvid or aid.
+
+            Parameters:
+            - url: Optional Bilibili video page URL, for example https://www.bilibili.com/video/BV1Sx421S7TV/.
+            - aid: Optional Bilibili AV id, for example 13502509.
+            - bvid: Optional Bilibili BV id, for example BV1Sx421S7TV.
+            - language: Optional BCP-47 language code such as zh, en, ja. Use auto or omit for autodetect.
+            - diarization: Optional. Defaults to false. Current whisper-server API does not expose diarization.
+            - format: Optional. One of segments, srt, vtt, plain. Defaults to segments.
+
+            Pipeline:
+            - yt-dlp downloads the Bilibili video into data/video-cache.
+            - ffprobe verifies the media and audio stream.
+            - ffmpeg extracts 16 kHz mono WAV.
+            - Whisper returns timestamped transcription.
+            - transcript.json, transcript.txt, transcript.srt, and transcript.vtt are written as video:// resources.
+        """
+    )
+    fun transcribeBilibiliVideo(
+        @McpToolParam(
+            description = "Bilibili video page URL, for example https://www.bilibili.com/video/BV1Sx421S7TV/.",
+            required = false
+        )
+        url: String?,
+        @McpToolParam(
+            description = "Bilibili AV id, for example 13502509. Used when url is not provided.",
+            required = false
+        )
+        aid: String?,
+        @McpToolParam(
+            description = "Bilibili BV id, for example BV1Sx421S7TV. Used when url is not provided.",
+            required = false
+        )
+        bvid: String?,
+        @McpToolParam(
+            description = "Optional language code, such as zh, en, ja. Use auto when unknown.",
+            required = false
+        )
+        language: String?,
+        @McpToolParam(
+            description = "Optional speaker diarization flag. Current whisper-server API does not expose diarization.",
+            required = false
+        )
+        diarization: Boolean?,
+        @McpToolParam(
+            description = "Return format: segments, srt, vtt, or plain.",
+            required = false
+        )
+        format: String?,
+    ): VideoTranscribeResult {
+        return transcriptionService.transcribe(
+            VideoTranscribeRequest(
+                source = bilibiliSourceUrl(url = url, aid = aid, bvid = bvid),
+                language = language?.ifBlank { "auto" } ?: "auto",
+                diarization = diarization ?: false,
+                format = format?.ifBlank { "segments" } ?: "segments"
+            )
+        )
+    }
+
     private fun BilibiliResponse<VideoViewResponse>.videoInfoDataOrThrow(
         aid: String?,
         bvid: String?
@@ -233,5 +311,51 @@ class VideoMcpTools(
         } else {
             "$detail. API message: $message."
         }
+    }
+
+    private fun bilibiliSourceUrl(url: String?, aid: String?, bvid: String?): String {
+        val explicitUrl = url?.takeIf { it.isNotBlank() }
+        if (explicitUrl != null) {
+            require(isBilibiliVideoUrl(explicitUrl)) {
+                "url must be a Bilibili video page URL: $explicitUrl"
+            }
+            return normalizeBilibiliVideoUrl(explicitUrl)
+        }
+
+        val cleanBvid = bvid?.trim()?.takeIf { it.isNotBlank() }
+        if (cleanBvid != null) {
+            require(cleanBvid.matches(Regex("^BV[0-9A-Za-z]+$"))) {
+                "bvid must look like a Bilibili BV id, for example BV1Sx421S7TV: $cleanBvid"
+            }
+            return "https://www.bilibili.com/video/$cleanBvid/"
+        }
+
+        val cleanAid = aid?.trim()?.takeIf { it.isNotBlank() }
+        if (cleanAid != null) {
+            require(cleanAid.all { it.isDigit() }) {
+                "aid must contain only digits, for example 13502509: $cleanAid"
+            }
+            return "https://www.bilibili.com/video/av$cleanAid/"
+        }
+
+        throw BilibiliRequestValidationException("Either url, aid, or bvid must be provided.")
+    }
+
+    private fun isBilibiliVideoUrl(url: String): Boolean {
+        val uri = runCatching { URI.create(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        return uri.scheme in setOf("http", "https") &&
+            (host == "www.bilibili.com" || host.endsWith(".bilibili.com")) &&
+            uri.path.orEmpty().startsWith("/video/")
+    }
+
+    private fun normalizeBilibiliVideoUrl(url: String): String {
+        val uri = URI.create(url)
+        val p = uri.query
+            ?.split('&')
+            ?.firstOrNull { it.startsWith("p=") }
+        val query = p?.let { "?$it" }.orEmpty()
+        val path = uri.path.trimEnd('/').ifBlank { "/video/" }
+        return "https://www.bilibili.com$path/$query"
     }
 }

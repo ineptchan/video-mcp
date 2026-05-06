@@ -7,7 +7,11 @@ import tools.jackson.databind.ObjectMapper
 import tools.jackson.module.kotlin.readValue
 import top.inept.videomcp.clients.bilibili.response.VideoViewResponse
 import top.inept.videomcp.common.BilibiliResponse
+import top.inept.videomcp.service.video.TranscriptFormatter
+import top.inept.videomcp.service.video.VideoCacheService
+import top.inept.videomcp.service.video.model.TranscriptSegment
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -16,6 +20,9 @@ class VideoMcpApplicationTests {
 
 	@Autowired
 	lateinit var objectMapper: ObjectMapper
+
+	@Autowired
+	lateinit var videoCacheService: VideoCacheService
 
 	@Test
 	fun contextLoads() {
@@ -172,5 +179,30 @@ class VideoMcpApplicationTests {
 
 		assertEquals("old video", data.pages?.first()?.part)
 		assertEquals(null, data.pages?.first()?.dimension)
+	}
+
+	@Test
+	fun formatsTranscriptAsSrtAndVtt() {
+		val segments = listOf(
+			TranscriptSegment(id = 0, start = 1.25, end = 3.5, text = "hello"),
+			TranscriptSegment(id = 1, start = 65.0, end = 66.75, text = "world")
+		)
+
+		val srt = TranscriptFormatter.toSrt(segments)
+		val vtt = TranscriptFormatter.toVtt(segments)
+
+		assertTrue(srt.contains("00:00:01,250 --> 00:00:03,500"))
+		assertTrue(srt.contains("00:01:05,000 --> 00:01:06,750"))
+		assertTrue(vtt.startsWith("WEBVTT"))
+		assertTrue(vtt.contains("00:00:01.250 --> 00:00:03.500"))
+	}
+
+	@Test
+	fun videoResourceLookupRejectsUnsupportedAssetNames() {
+		val exception = assertFailsWith<IllegalArgumentException> {
+			videoCacheService.existingResourceFile("test-video", "audio.wav")
+		}
+
+		assertTrue(exception.message.orEmpty().contains("Unsupported video resource asset"))
 	}
 }

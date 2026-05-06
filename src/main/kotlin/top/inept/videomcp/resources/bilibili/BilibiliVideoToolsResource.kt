@@ -90,6 +90,43 @@ class BilibiliVideoResource {
                     "Read-only.",
                     "This tool calls the Bilibili page list API first to resolve cid."
                   ]
+                },
+                {
+                  "name": "bilibili_video_transcribe",
+                  "description": "Transcribe a Bilibili video by passing a Bilibili URL, aid, or bvid through yt-dlp, ffmpeg, and the configured hwdsl2/whisper-server.",
+                  "requiredParams": [],
+                  "optionalParams": ["url", "aid", "bvid", "language", "diarization", "format"],
+                  "validation": [
+                    "Either url, aid, or bvid must be provided.",
+                    "url must be a Bilibili video page URL whose path starts with /video/.",
+                    "bvid must look like BV1Sx421S7TV.",
+                    "aid must contain only digits.",
+                    "format must be one of segments, srt, vtt, plain."
+                  ],
+                  "pipeline": [
+                    "If url is provided, yt-dlp downloads it directly.",
+                    "If bvid is provided, the tool builds https://www.bilibili.com/video/{bvid}/.",
+                    "If aid is provided, the tool builds https://www.bilibili.com/video/av{aid}/.",
+                    "ffprobe verifies the downloaded media and audio stream.",
+                    "ffmpeg extracts 16 kHz mono WAV.",
+                    "Whisper transcribes with response_format=verbose_json.",
+                    "transcript.json, transcript.txt, transcript.srt, and transcript.vtt are saved under data/video-cache and returned as video:// resources."
+                  ],
+                  "returns": {
+                    "videoId": "Stable cache id for the Bilibili source URL.",
+                    "language": "Detected or requested language.",
+                    "durationSeconds": "Probed media duration.",
+                    "text": "Full transcript text.",
+                    "content": "Requested formatted output for plain, srt, or vtt; null for segments.",
+                    "segments": "Timestamped transcript segments.",
+                    "resources": "json, plain, srt, and vtt transcript assets.",
+                    "warnings": "Non-fatal limitations, such as unsupported diarization.",
+                    "modelInfo": "ASR adapter and endpoint information."
+                  },
+                  "notes": [
+                    "This is not read-only on local disk because it writes cache and transcript files, but it is non-destructive.",
+                    "yt-dlp, ffprobe, ffmpeg, and Whisper failures include stage-specific details."
+                  ]
                 }
               ]
             }

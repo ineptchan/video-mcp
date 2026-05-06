@@ -2,6 +2,7 @@ package top.inept.videomcp.infrastructure.process
 
 import org.springframework.stereotype.Component
 import top.inept.videomcp.exception.process.ExternalCommandException
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.time.Duration
@@ -17,10 +18,25 @@ class ExternalProcessRunner {
     ): CommandResult {
         require(command.isNotEmpty()) { "command must not be empty" }
 
-        val process = ProcessBuilder(command)
+        val builder = ProcessBuilder(command)
             .directory(workingDirectory.toFile())
             .redirectErrorStream(false)
-            .start()
+
+        val process = try {
+            builder.start()
+        } catch (cause: IOException) {
+            throw ExternalCommandException(
+                result = CommandResult(
+                    command = command,
+                    exitCode = -1,
+                    stdout = "",
+                    stderr = cause.message.orEmpty()
+                ),
+                message = "Failed to start external command '${command.first()}' in $workingDirectory: ${cause.message}. " +
+                    "If the command is installed, configure an absolute executable path or ensure it is available in the application process PATH.",
+                cause = cause
+            )
+        }
 
         val stdoutFuture = process.inputStream.bufferedReader(StandardCharsets.UTF_8).readTextAsync()
         val stderrFuture = process.errorStream.bufferedReader(StandardCharsets.UTF_8).readTextAsync()

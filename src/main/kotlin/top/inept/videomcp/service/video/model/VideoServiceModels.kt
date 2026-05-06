@@ -69,6 +69,7 @@ data class VideoStreamInfo(
 
 data class ExtractAudioRequest(
     val source: Path,
+    val cacheKey: String? = null,
     val outputFileName: String? = null,
     val sampleRate: Int = 16000,
     val channels: Int = 1,
@@ -82,6 +83,7 @@ data class ExtractAudioResult(
 
 data class ExtractFrameRequest(
     val source: Path,
+    val cacheKey: String? = null,
     val timestampSeconds: Double,
     val outputFileName: String? = null,
 )
@@ -94,6 +96,7 @@ data class ExtractFrameResult(
 
 data class CreateClipRequest(
     val source: Path,
+    val cacheKey: String? = null,
     val startSeconds: Double,
     val durationSeconds: Double,
     val outputFileName: String? = null,
@@ -104,6 +107,52 @@ data class CreateClipResult(
     val source: Path,
     val clip: CachedVideoFile,
     val command: List<String>,
+)
+
+data class VideoTranscribeRequest(
+    val source: String,
+    val language: String = "auto",
+    val diarization: Boolean = false,
+    val format: String = "segments",
+)
+
+data class VideoTranscribeResult(
+    val videoId: String,
+    val language: String?,
+    val durationSeconds: Double?,
+    val format: String,
+    val text: String,
+    val content: String?,
+    val segments: List<TranscriptSegment>,
+    val resources: TranscriptResources,
+    val warnings: List<String> = emptyList(),
+    val modelInfo: VideoTranscribeModelInfo,
+)
+
+data class TranscriptSegment(
+    val id: Int?,
+    val start: Double,
+    val end: Double,
+    val speaker: String? = null,
+    val text: String,
+)
+
+data class TranscriptResources(
+    val json: TranscriptAsset,
+    val plain: TranscriptAsset,
+    val srt: TranscriptAsset,
+    val vtt: TranscriptAsset,
+)
+
+data class TranscriptAsset(
+    val uri: String,
+    val path: String,
+    val mimeType: String,
+)
+
+data class VideoTranscribeModelInfo(
+    val asr: String,
+    val endpoint: String,
 )
 
 internal fun Path.asCacheKeyFallback(): String = fileName?.name ?: "video"

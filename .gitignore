@@ -41,3 +41,4 @@ out/
 
 .idea/
 .env.dev
+data/

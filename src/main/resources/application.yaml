@@ -44,3 +44,14 @@ spring:
         base-url: "https://api.bilibili.com"
         connect-timeout: 2s
         read-timeout: 5s
+
+video:
+  processing:
+    executables:
+      yt-dlp: ${YT_DLP_EXECUTABLE:yt-dlp}
+      ffmpeg: ${FFMPEG_EXECUTABLE:ffmpeg}
+      ffprobe: ${FFPROBE_EXECUTABLE:ffprobe}
+  transcription:
+    whisper:
+      base-url: ${WHISPER_SERVER_BASE_URL:http://192.168.2.3:3002}
+      trust-localhost-certificates: ${WHISPER_SERVER_TRUST_LOCALHOST_CERTIFICATES:false}

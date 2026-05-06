@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import org.springframework.stereotype.Service
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.module.kotlin.readValue
+import top.inept.videomcp.config.properties.VideoProcessingProperties
 import top.inept.videomcp.exception.process.ExternalCommandException
 import top.inept.videomcp.infrastructure.process.CommandResult
 import top.inept.videomcp.infrastructure.process.ExternalProcessRunner
@@ -29,11 +30,12 @@ class FfmpegVideoProcessingService(
     private val cacheService: VideoCacheService,
     private val processRunner: ExternalProcessRunner,
     private val objectMapper: ObjectMapper,
+    private val properties: VideoProcessingProperties,
 ) {
     fun probe(source: Path): VideoProbeResult {
         val normalized = requireExistingFile(source, "source")
         val command = listOf(
-            "ffprobe",
+            properties.executables.ffprobe,
             "-v",
             "error",
             "-show_format",
@@ -88,14 +90,16 @@ class FfmpegVideoProcessingService(
         require(request.channels > 0) { "channels must be positive" }
 
         val source = requireExistingFile(request.source, "source")
-        val cacheKey = source.asCacheKeyFallback()
+        val cacheKey = request.cacheKey?.takeIf { it.isNotBlank() }
+            ?.let { cacheService.sanitizeFileName(it) }
+            ?: source.asCacheKeyFallback()
         val output = cacheService.resolveInsideCache(
             cacheKey = cacheKey,
             fileName = request.outputFileName ?: "${source.nameWithoutExtension}.audio.wav"
         )
 
         val command = listOf(
-            "ffmpeg",
+            properties.executables.ffmpeg,
             "-hide_banner",
             "-loglevel",
             "error",
@@ -126,13 +130,15 @@ class FfmpegVideoProcessingService(
         require(request.timestampSeconds >= 0) { "timestampSeconds must be zero or positive" }
 
         val source = requireExistingFile(request.source, "source")
-        val cacheKey = source.asCacheKeyFallback()
+        val cacheKey = request.cacheKey?.takeIf { it.isNotBlank() }
+            ?.let { cacheService.sanitizeFileName(it) }
+            ?: source.asCacheKeyFallback()
         val output = cacheService.resolveInsideCache(
             cacheKey = cacheKey,
             fileName = request.outputFileName ?: "${source.nameWithoutExtension}.${request.timestampSeconds.toSafeToken()}.jpg"
         )
         val command = listOf(
-            "ffmpeg",
+            properties.executables.ffmpeg,
             "-hide_banner",
             "-loglevel",
             "error",
@@ -161,7 +167,9 @@ class FfmpegVideoProcessingService(
         require(request.durationSeconds > 0) { "durationSeconds must be positive" }
 
         val source = requireExistingFile(request.source, "source")
-        val cacheKey = source.asCacheKeyFallback()
+        val cacheKey = request.cacheKey?.takeIf { it.isNotBlank() }
+            ?.let { cacheService.sanitizeFileName(it) }
+            ?: source.asCacheKeyFallback()
         val extension = source.extension.ifBlank { "mp4" }
         val output = cacheService.resolveInsideCache(
             cacheKey = cacheKey,
@@ -185,7 +193,7 @@ class FfmpegVideoProcessingService(
             listOf("-c", "copy", "-avoid_negative_ts", "make_zero")
         }
         val command = listOf(
-            "ffmpeg",
+            properties.executables.ffmpeg,
             "-hide_banner",
             "-loglevel",
             "error",

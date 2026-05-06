@@ -38,6 +38,15 @@ class VideoCacheService {
         return "${sanitizeFileName(uriPart).ifBlank { "video" }}-${sha256(sourceUrl).take(12)}"
     }
 
+    fun cacheKeyForPath(path: Path): String {
+        val normalized = path.toAbsolutePath().normalize()
+        return "${sanitizeFileName(normalized.fileName?.name ?: "video")}-${sha256(normalized.toString()).take(12)}"
+    }
+
+    fun resourceUri(cacheKey: String, fileName: String): String {
+        return "video://${sanitizeFileName(cacheKey)}/${sanitizeFileName(fileName)}"
+    }
+
     fun sanitizeFileName(value: String): String {
         return value
             .replace(Regex("[^A-Za-z0-9._-]+"), "_")
@@ -51,6 +60,24 @@ class VideoCacheService {
         val path = directory.resolve(sanitizeFileName(fileName)).normalize()
         require(path.startsWith(directory)) {
             "Resolved path escapes video cache directory: $path"
+        }
+        return path
+    }
+
+    fun existingResourceFile(cacheKey: String, fileName: String): Path {
+        val directory = cacheDirectory(cacheKey)
+        val path = directory
+            .resolve(sanitizeFileName(fileName))
+            .toAbsolutePath()
+            .normalize()
+        require(path.startsWith(directory)) {
+            "Resolved resource path escapes video cache directory: $path"
+        }
+        require(path.name in allowedResourceFiles) {
+            "Unsupported video resource asset: ${path.name}. Allowed assets: ${allowedResourceFiles.joinToString(", ")}"
+        }
+        require(Files.isRegularFile(path)) {
+            "Video resource does not exist: ${resourceUri(cacheKey, fileName)}"
         }
         return path
     }
@@ -99,5 +126,11 @@ class VideoCacheService {
 
     private companion object {
         val videoExtensions = setOf("mp4", "mkv", "webm", "mov", "m4v")
+        val allowedResourceFiles = setOf(
+            "transcript.json",
+            "transcript.txt",
+            "transcript.srt",
+            "transcript.vtt",
+        )
     }
 }
